@@ -1,0 +1,9 @@
+trimesh
+numpy
+PyQt6
+PyOpenGL
+scipy
+cupy-cuda12x
+pyinstaller
+zstandard
+typing_extensions

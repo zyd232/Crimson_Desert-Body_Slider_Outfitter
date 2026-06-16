@@ -1,0 +1,11 @@
+# .graphifyignore
+.backup/
+.vscode/
+build/
+char_config/
+error_report/
+exported_outfit/
+original_body/
+original_outfit/
+target_body/
+venv/
