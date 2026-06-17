@@ -1,5 +1,6 @@
 # .graphifyignore
 .backup/
+.github/
 .vscode/
 build/
 char_config/
@@ -9,3 +10,8 @@ original_body/
 original_outfit/
 target_body/
 venv/
+build.bat
+config.json
+convert_icon.py
+PyInstaller.spec
+run_graphify.bat

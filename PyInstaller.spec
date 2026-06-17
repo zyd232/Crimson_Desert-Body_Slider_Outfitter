@@ -2,39 +2,51 @@
 """
 PyInstaller spec for Body Slider Outfitter
 """
+import os
 from PyInstaller.utils.hooks import collect_data_files
 
 block_cipher = None
 
-# Directories to exclude (project working/data directories)
-exclude_dirs = [
+# Directories to exclude at root level only (project working/data directories)
+exclude_root_dirs = [
     ".backup",
-    ".github",
-    ".git",
-    ".vscode",
     "build",
     "char_config",
     "error_report",
     "exported_outfit",
     "exported_pack",
-    "graphify-out",
     "language",
     "original_body",
     "original_outfit",
     "README",
     "target_body",
-    "temp",
-    "__pycache__",
+    "temp"
 ]
 
-# Specific root-level files to exclude
+# Directories to exclude at **any level** in the path (recursive exclusion)
+exclude_all_dirs = [
+    "__pycache__",
+    ".github",
+    ".git",
+    ".vscode",
+    "graphify-out"
+]
+
+# Files to exclude at **any level** in the path (recursive exclusion)
+exclude_all_files = [
+    # Example: ".pyc" will exclude core/.pyc and any/path/.pyc
+]
+
+# Specific root-level files to exclude (if they appear in datas)
 exclude_root_files = [
+    ".gitignore",
     ".graphifyignore",
-    "BodySliderOutfitter.spec",
     "build.bat",
     "config.json",
     "convert_icon.py",
-    "requirements.txt"
+    "PyInstaller.spec",
+    "requirements.txt",
+    "run_graphify.bat"
 ]
 
 # Collect core resources (data files in core/)
@@ -86,6 +98,8 @@ a = Analysis(
 # Remove excluded dirs and specific root files from datas
 filtered_datas = []
 for item in a.datas:
+    # PyInstaller may use different data structures in different versions
+    # item is (src, dst) or (src, dst, type) or similar
     if isinstance(item, (list, tuple)):
         if len(item) < 2:
             filtered_datas.append(item)
@@ -93,12 +107,20 @@ for item in a.datas:
         src, dst = item[0], item[1]
         dst_str = str(dst).lower().replace("\\", "/")
 
-        # exclude project directories
-        if any(dst_str.startswith(d + "/") for d in exclude_dirs):
+        # exclude root-level directories
+        if any(dst_str.startswith(d + "/") for d in exclude_root_dirs):
             continue
 
         # exclude specific root files (no '/' in dst)
         if "/" not in dst_str and dst_str in [f.lower() for f in exclude_root_files]:
+            continue
+
+        # exclude directories at any level (recursive)
+        if any("/" + d + "/" in dst_str or dst_str.startswith(d + "/") for d in exclude_all_dirs):
+            continue
+
+        # exclude files at any level (recursive)
+        if any("/" + f == dst_str[-len(f) - 1:] or dst_str == f for f in exclude_all_files):
             continue
 
         filtered_datas.append(item)
