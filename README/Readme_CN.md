@@ -34,7 +34,7 @@ Body Slider Outfitter 是 **Body Slider Pro** 的配套辅助工具，用于为 
 - **IDW（基础）**：速度最快，适合简单变形。
 - **Rigid MLS（硬表面）**：更好地保持盔甲、项链等硬表面的形状。
 - **BSW（高保真）**：保留模型厚度（但会改变部分形状）。
-通常情况下，Rigid MLS 算法的表现最好。
+- 通常情况下，Rigid MLS 算法的表现最好。
 
 ---
 

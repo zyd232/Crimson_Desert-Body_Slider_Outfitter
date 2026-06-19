@@ -34,7 +34,7 @@ Supported deformation algorithms:
 - **IDW (Basic)**: Fastest speed, suitable for simple deformations.
 - **Rigid MLS (Hard Surface)**: Better preservation of hard surface shapes like armor and necklaces.
 - **BSW (High Fidelity)**: Preserves model thickness (but may alter some shapes).
-In most cases, the Rigid MLS algorithm performs best.
+- In most cases, the Rigid MLS algorithm performs best.
 
 ---
 
