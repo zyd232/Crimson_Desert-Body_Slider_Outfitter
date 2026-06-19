@@ -32,6 +32,5 @@
   "use_sdf": false,
   "push_offset": 0.0005,
   "fit_threshold": 0.12,
-  "activated_target_body_path": "target_body\\damiane\\breast_space.obj",
-  "activated_outfit_path": "original_outfit\\damiane\\character\\model\\1_pc\\2_phw\\armor\\9_upperbody\\cd_phw_00_ub_0016_01.pac"
+  "activated_target_body_path": "target_body\\damiane\\breast_size_type_01.obj"
 }

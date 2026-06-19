@@ -312,9 +312,15 @@ class LoadingOverlay(QWidget):
         super().__init__()
         self._parent_window = parent
         self._small_window = small_window
-        self.setWindowFlags(
-            Qt.WindowType.Window | Qt.WindowType.FramelessWindowHint | Qt.WindowType.CustomizeWindowHint
-        )
+        # 全屏遮罩模式使用 SplashScreen，不会在任务栏显示独立条目，避免图标被覆盖
+        if not small_window:
+            self.setWindowFlags(
+                Qt.WindowType.SplashScreen | Qt.WindowType.FramelessWindowHint | Qt.WindowType.CustomizeWindowHint
+            )
+        else:
+            self.setWindowFlags(
+                Qt.WindowType.Window | Qt.WindowType.FramelessWindowHint | Qt.WindowType.CustomizeWindowHint
+            )
         self.setWindowModality(Qt.WindowModality.ApplicationModal)
         # 两种模式都启用透明背景，以便绘制圆角
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)

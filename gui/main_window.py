@@ -48,7 +48,7 @@ from PyQt6.QtCore import (
     Qt, QTimer, pyqtSignal, pyqtSlot, QMargins, QCoreApplication, QRegularExpression,
     QObject, QEvent, QThread, QRunnable, QThreadPool, QProcess,
 )
-from PyQt6.QtGui import QRegularExpressionValidator
+from PyQt6.QtGui import QRegularExpressionValidator, QIcon
 
 from core.orchestrator import OutfitterOrchestrator
 from core.outfit_index import OutfitIndexManager
@@ -213,6 +213,13 @@ class OutfitterMainWindow(QMainWindow, FramelessWindowMixin):
         self.active_char_id = self.character_manager.get_active_char_id()
 
         self.setStyleSheet(STYLE_SHEET)
+
+        # 显式设置窗口图标，防止任务栏图标在 LoadingOverlay 切换后变为默认图标
+        icon_path = os.path.join(self.resource_dir, "core", "assets", "icon.ico")
+        if not os.path.exists(icon_path):
+            icon_path = os.path.join(self.resource_dir, "icon.ico")
+        if os.path.exists(icon_path):
+            self.setWindowIcon(QIcon(icon_path))
 
         w, h = self.config.load_window_size()
         self.resize(w, h)
