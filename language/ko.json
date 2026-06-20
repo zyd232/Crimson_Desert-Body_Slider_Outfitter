@@ -84,11 +84,11 @@
   "queue_hint": "의상 .pac/.obj 파일을 여기에 끌어다 놓으세요",
 
   "group_actions": "작업",
-  "btn_start_batch": "선택 항목 일괄 시작",
+  "btn_start_batch": "체크된 항목 일괄 시작",
   "chk_skip_completed": "이미 처리된 파일 자동 건너뛰기",
   "chk_show_original_body": "원본 바디 표시 / 목표 바디 숨기기",
 
-  "btn_process_single": "현재 항목 처리",
+  "btn_process_single": "현재 활성화된 항목 처리",
   "btn_reset": "초기화",
   "btn_browse": "찾아보기",
   "btn_refresh": "새로고침",

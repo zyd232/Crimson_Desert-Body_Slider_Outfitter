@@ -85,11 +85,11 @@
   "queue_hint": "拖放服装 .pac/.obj 文件到此处",
 
   "group_actions": "操作",
-  "btn_start_batch": "开始批量处理选中项",
+  "btn_start_batch": "开始批量处理勾选项",
   "chk_skip_completed": "自动跳过已处理的文件",
   "chk_show_original_body": "显示原始身体 / 隐藏目标身体",
 
-  "btn_process_single": "处理当前选中项",
+  "btn_process_single": "处理当前激活项",
   "btn_reset": "重置",
   "btn_browse": "浏览",
   "btn_refresh": "刷新",
