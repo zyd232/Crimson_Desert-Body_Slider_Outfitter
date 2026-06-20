@@ -66,6 +66,7 @@ from core.i18n import (
     LanguageConfig,
 )
 from core.config_manager import ConfigManager
+from core.version import get_version
 from .window_manager import FramelessWindowMixin
 from .styles import (
     STYLE_SHEET,
@@ -184,7 +185,7 @@ class OutfitterMainWindow(QMainWindow, FramelessWindowMixin):
             script_dir = os.path.dirname(os.path.abspath(__file__))
             self.resource_dir = os.path.dirname(script_dir)
 
-        self.app_version = self._load_version()
+        self.app_version = get_version()
 
         self.original_body_dir = os.path.join(self.resource_dir, "original_body")
         self.target_body_dir = os.path.join(self.resource_dir, "target_body")
@@ -274,24 +275,6 @@ class OutfitterMainWindow(QMainWindow, FramelessWindowMixin):
             )
         except Exception as e:
             logger.debug("Failed to set DWM rounded corners: %s", e)
-
-    # ------------ version ------------
-
-    @staticmethod
-    def _load_version() -> str:
-        for candidate in [os.path.join("core", "version.txt")]:
-            path = os.path.join(
-                os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                candidate,
-            )
-            try:
-                with open(path, "r", encoding="utf-8") as f:
-                    v = f.read().strip()
-                    if v:
-                        return v
-            except Exception:
-                pass
-        return "0.0.0"
 
     # ------------ startup loading ------------
 

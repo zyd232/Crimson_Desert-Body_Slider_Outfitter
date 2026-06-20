@@ -18,6 +18,8 @@ import os
 import shutil
 from typing import Dict, List, Optional
 
+from .version import get_version as _get_version_from_file
+
 logger = logging.getLogger(__name__)
 
 
@@ -132,26 +134,11 @@ class OutfitIndexManager:
 
     # ---------- 版本号 ----------
 
-    @staticmethod
-    def _read_version_from_file(root_dir: str) -> str:
-        """
-        从 core/version.txt 读取版本号。
-        """
-        path = os.path.join(root_dir, "core", "version.txt")
-        try:
-            with open(path, "r", encoding="utf-8") as f:
-                v = f.read().strip()
-                if v:
-                    return v
-        except Exception:
-            pass
-        return "0.0.0"
-
     def get_version(self) -> str:
         """
         返回当前程序版本号（从 core/version.txt）。
         """
-        return self._read_version_from_file(self.root_dir)
+        return _get_version_from_file()
 
     def ensure_version(self):
         """

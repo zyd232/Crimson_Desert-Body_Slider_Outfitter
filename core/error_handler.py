@@ -10,26 +10,14 @@ import platform
 import traceback
 from typing import Optional
 
+from .version import get_version
+
 
 def get_error_report_dir(root_dir: str) -> str:
     """Get or create the error_report directory."""
     error_dir = os.path.join(root_dir, "error_report")
     os.makedirs(error_dir, exist_ok=True)
     return error_dir
-
-
-def load_version(root_dir: str) -> str:
-    """Load app version from core/version.txt. Falls back to 'unknown'."""
-    version_file = os.path.join(root_dir, "core", "version.txt")
-    try:
-        if os.path.exists(version_file):
-            with open(version_file, "r", encoding="utf-8") as f:
-                version = f.read().strip()
-                if version:
-                    return version
-    except Exception:
-        pass
-    return "unknown"
 
 
 def _build_system_info(app_version: str) -> str:
@@ -62,7 +50,7 @@ def write_error_report(
     Returns path to the log file.
     """
     error_dir = get_error_report_dir(root_dir)
-    app_version = load_version(root_dir)
+    app_version = get_version()
 
     tb = ""
     try:
@@ -181,11 +169,7 @@ def _crash_except_hook(
         original_hook(exc_type, exc_value, exc_tb)
         return
 
-    app_version = "unknown"
-    try:
-        app_version = load_version(root_dir)
-    except Exception:
-        pass
+    app_version = get_version()
 
     tb_text = ""
     try:
@@ -267,7 +251,7 @@ def write_thread_error_report(
     Returns the path to the log file, or empty string on failure.
     """
     error_dir = get_error_report_dir(root_dir)
-    app_version = load_version(root_dir)
+    app_version = get_version()
 
     log_lines = []
     log_lines.append("=" * 60)

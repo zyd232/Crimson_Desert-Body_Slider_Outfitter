@@ -1,4 +1,4 @@
-"""
+﻿"""
 Body Slider Outfitter - Character Pack Importer
 
 Responsibilities:
@@ -22,6 +22,7 @@ import zipfile
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from typing import Dict, List, Optional, Set, Tuple
 
+from .version import get_version
 from .zip_utils import ZipConfig, create_zip, ZipReader
 
 
@@ -376,18 +377,6 @@ def _extract_file(z: zipfile.ZipFile, src_path: str, dest_path: str) -> None:
         shutil.copyfileobj(src, dst, length=1 * 1024 * 1024)
 
 
-def _read_version(resource_dir: str) -> str:
-    path = os.path.join(resource_dir, "core", "version.txt")
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            v = f.read().strip()
-            if v:
-                return v
-    except Exception:
-        pass
-    return "0.0.0"
-
-
 def _collect_files(directory: str) -> List[str]:
     if not os.path.isdir(directory):
         return []
@@ -639,7 +628,7 @@ def export_character_and_outfits_pack(
             f"Character_and_Outfits_{character_id}.zip"
         )
 
-    version = _read_version(resource_dir)
+    version = get_version()
 
     if max_workers <= 0:
         cpu_count = os.cpu_count() or 1
