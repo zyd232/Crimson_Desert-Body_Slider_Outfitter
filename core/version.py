@@ -21,13 +21,25 @@ def _version_file_path() -> str:
     this module's source directory.
     """
     if getattr(sys, "frozen", False):
-        # PyInstaller-packed: data files extracted to _MEIPASS
-        base = getattr(sys, "_MEIPASS", "")
+        # PyInstaller-packed: collect_data_files("core") places files under _MEIPASS/core/
+        meipass = getattr(sys, "_MEIPASS", "")
+        if meipass:
+            path = os.path.join(meipass, "core", "version.txt")
+            if os.path.isfile(path):
+                return path
+        # Fallback: some PyInstaller configs place data files next to the executable
+        exe_dir = os.path.dirname(sys.executable)
+        path = os.path.join(exe_dir, "core", "version.txt")
+        if os.path.isfile(path):
+            return path
+        # Last resort: return the _MEIPASS path even if not found (get_version will fallback)
+        if meipass:
+            return os.path.join(meipass, "core", "version.txt")
+        return os.path.join(exe_dir, "core", "version.txt")
     else:
         # Development: relative to this module (core/version.py)
         base = os.path.dirname(os.path.abspath(__file__))
-
-    return os.path.join(base, "version.txt")
+        return os.path.join(base, "version.txt")
 
 
 def get_version() -> str:
