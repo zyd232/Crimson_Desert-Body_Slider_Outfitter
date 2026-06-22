@@ -113,7 +113,7 @@ class OutfitRefreshWorker(QObject):
             return None
 
         try:
-            orig_rel = os.path.relpath(original_path, self.root_dir)
+            orig_rel = os.path.relpath(original_path, self.root_dir).replace("\\", "/")
             exported_rels = self.outfit_index.get(orig_rel)
             if exported_rels:
                 # 优先匹配当前激活的 target body

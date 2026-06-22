@@ -4,6 +4,7 @@ Features Feature-Adaptive Push Offset (User Inspired) with High Sensitivity.
 """
 import logging
 import numpy as np
+import trimesh
 from scipy.spatial import cKDTree
 
 logger = logging.getLogger(__name__)
@@ -79,6 +80,41 @@ def batch_fit_multi_part_clothing(
         deformed_verts = q_star[:, 0, :] + v_rotated
 
         # ==========================================
+        # 阶段 1.2: 法线变换（R 矩阵旋转 + trimesh 重算混合）
+        # ==========================================
+        deformed_normals = None
+        if cloth_normals is not None:
+            # 第一步：使用 R 刚性旋转矩阵变换原始法线
+            normals_rotated = np.einsum('nij, nj -> ni', R, cloth_normals)
+            norm_mag = np.linalg.norm(normals_rotated, axis=1, keepdims=True)
+            normals_rotated = normals_rotated / (norm_mag + 1e-8)
+
+            # 第二步：如果有 faces 拓扑，用 trimesh 重新计算法线
+            cloth_faces = part.get("faces")
+            if cloth_faces is not None and len(cloth_faces) > 0:
+                try:
+                    cloth_faces_np = np.array(cloth_faces, dtype=np.int32).reshape(-1, 3)
+                    if np.max(cloth_faces_np) < len(deformed_verts):
+                        temp_mesh = trimesh.Trimesh(
+                            vertices=deformed_verts.copy(),
+                            faces=cloth_faces_np,
+                            process=False
+                        )
+                        normals_recomputed = temp_mesh.vertex_normals
+                        # 第三步：混合两种法线（50/50 平均）
+                        deformed_normals = (normals_rotated + normals_recomputed) / 2.0
+                except Exception as e:
+                    logger.debug(f"Trimesh normal recomputation skipped: {e}")
+                    deformed_normals = normals_rotated
+            else:
+                # 无 faces 拓扑，降级为纯 R 矩阵旋转
+                deformed_normals = normals_rotated
+
+            # 最终归一化
+            norm_mag = np.linalg.norm(deformed_normals, axis=1, keepdims=True)
+            deformed_normals = deformed_normals / (norm_mag + 1e-8)
+
+        # ==========================================
         # 阶段 1.5: 构建逐顶点动态推离数组 (核心修复)
         # ==========================================
         morphed_tree = cKDTree(morphed_body_verts)
@@ -111,8 +147,8 @@ def batch_fit_multi_part_clothing(
             # SDF 现在会智能地把胸部推离 0.0045，而对本来就在 0.0002 之外的腿部绑带完全不采取动作！
             final_verts = collider.resolve(
                 deformed_verts,
-                cloth_normals=cloth_normals,
-                push_offset=dynamic_push_array, 
+                cloth_normals=deformed_normals,
+                push_offset=dynamic_push_array,
                 iterations=sdf_iterations,
                 max_penetration=safe_capture_radius,
             )
@@ -124,7 +160,7 @@ def batch_fit_multi_part_clothing(
 
         results.append({
             "deformed_verts": final_verts,
-            "deformed_normals": None 
+            "deformed_normals": deformed_normals
         })
 
     return results

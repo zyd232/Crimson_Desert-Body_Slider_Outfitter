@@ -20,6 +20,85 @@ logger = logging.getLogger(__name__)
 
 
 # ------------------------------------------------------------------
+# 统一变形算法入口
+# ------------------------------------------------------------------
+
+def deform_clothing(
+    base_body_verts,
+    morphed_body_verts,
+    parts_list,
+    fit_threshold=0.12,
+    push_offset=0.0002,
+    morphed_body_normals=None,
+    base_body_normals=None,
+    use_sdf=False,
+    enable_gpu=False,
+    sdf_capture_radius=0.03,
+    sdf_iterations=3,
+    deform_algo="rmls",
+    base_body_faces=None,
+    k_neighbors=5,
+    mls_alpha=1.0,
+):
+    """
+    统一变形算法入口。
+
+    所有算法共享通用参数，算法专属参数（base_body_faces, k_neighbors, mls_alpha）
+    仅在对应算法使用时生效。
+
+    返回格式：
+        [{"deformed_verts": np.ndarray, "deformed_normals": Optional[np.ndarray]}, ...]
+    """
+    if deform_algo == "bsw":
+        if base_body_faces is None:
+            raise ValueError("BSW 算法需要 base_body_faces 参数")
+        return fit_bsw(
+            base_body_verts=base_body_verts,
+            morphed_body_verts=morphed_body_verts,
+            parts_list=parts_list,
+            base_body_faces=base_body_faces,
+            fit_threshold=fit_threshold,
+            push_offset=push_offset,
+            morphed_body_normals=morphed_body_normals,
+            base_body_normals=base_body_normals,
+            use_sdf=use_sdf,
+            enable_gpu=enable_gpu,
+            sdf_capture_radius=sdf_capture_radius,
+            sdf_iterations=sdf_iterations,
+        )
+    elif deform_algo == "rmls":
+        return fit_rmls(
+            base_body_verts=base_body_verts,
+            morphed_body_verts=morphed_body_verts,
+            parts_list=parts_list,
+            fit_threshold=fit_threshold,
+            push_offset=push_offset,
+            morphed_body_normals=morphed_body_normals,
+            base_body_normals=base_body_normals,
+            use_sdf=use_sdf,
+            enable_gpu=enable_gpu,
+            sdf_capture_radius=sdf_capture_radius,
+            sdf_iterations=sdf_iterations,
+            k_neighbors=k_neighbors,
+            mls_alpha=mls_alpha,
+        )
+    else:  # "idw"
+        return fit_idw(
+            base_body_verts=base_body_verts,
+            morphed_body_verts=morphed_body_verts,
+            parts_list=parts_list,
+            fit_threshold=fit_threshold,
+            push_offset=push_offset,
+            morphed_body_normals=morphed_body_normals,
+            base_body_normals=base_body_normals,
+            use_sdf=use_sdf,
+            enable_gpu=enable_gpu,
+            sdf_capture_radius=sdf_capture_radius,
+            sdf_iterations=sdf_iterations,
+        )
+
+
+# ------------------------------------------------------------------
 # Worker function for ProcessPoolExecutor (must be module-level)
 # ------------------------------------------------------------------
 
@@ -54,50 +133,22 @@ def _deform_outfit_worker(
     # 加载 outfit（通过 mesh_io）
     outfit_data = UnifiedMeshIO.load_mesh_as_numpy(outfit_path)
 
-    # 选择变形算法
-    if deform_algo == "bsw":
-        deformed_results = fit_bsw(
-            base_body_verts=original_body_verts,
-            morphed_body_verts=target_body_verts,
-            base_body_faces=base_body_faces,
-            parts_list=outfit_data["parts"],
-            fit_threshold=fit_threshold,
-            push_offset=push_offset,
-            morphed_body_normals=morphed_body_normals,
-            base_body_normals=base_body_normals,
-            use_sdf=use_sdf,
-            enable_gpu=enable_gpu,
-            sdf_capture_radius=sdf_capture_radius,
-            sdf_iterations=sdf_iterations,
-        )
-    elif deform_algo == "rmls":
-        deformed_results = fit_rmls(
-            base_body_verts=original_body_verts,
-            morphed_body_verts=target_body_verts,
-            parts_list=outfit_data["parts"],
-            fit_threshold=fit_threshold,
-            push_offset=push_offset,
-            morphed_body_normals=morphed_body_normals,
-            base_body_normals=base_body_normals,
-            use_sdf=use_sdf,
-            enable_gpu=enable_gpu,
-            sdf_capture_radius=sdf_capture_radius,
-            sdf_iterations=sdf_iterations,
-        )
-    else:
-        deformed_results = fit_idw(
-            base_body_verts=original_body_verts,
-            morphed_body_verts=target_body_verts,
-            parts_list=outfit_data["parts"],
-            fit_threshold=fit_threshold,
-            push_offset=push_offset,
-            morphed_body_normals=morphed_body_normals,
-            base_body_normals=base_body_normals,
-            use_sdf=use_sdf,
-            enable_gpu=enable_gpu,
-            sdf_capture_radius=sdf_capture_radius,
-            sdf_iterations=sdf_iterations,
-        )
+    # 统一调用变形算法
+    deformed_results = deform_clothing(
+        base_body_verts=original_body_verts,
+        morphed_body_verts=target_body_verts,
+        parts_list=outfit_data["parts"],
+        fit_threshold=fit_threshold,
+        push_offset=push_offset,
+        morphed_body_normals=morphed_body_normals,
+        base_body_normals=base_body_normals,
+        use_sdf=use_sdf,
+        enable_gpu=enable_gpu,
+        sdf_capture_radius=sdf_capture_radius,
+        sdf_iterations=sdf_iterations,
+        deform_algo=deform_algo,
+        base_body_faces=base_body_faces,
+    )
 
     # 写回变形结果
     for i, part in enumerate(outfit_data["parts"]):
@@ -454,49 +505,21 @@ class OutfitterOrchestrator:
 
             outfit_data = UnifiedMeshIO.load_mesh_as_numpy(outfit_path)
 
-            if deform_algo == "bsw":
-                deformed_results = fit_bsw(
-                    base_body_verts=original_body_verts,
-                    morphed_body_verts=target_body_verts,
-                    base_body_faces=base_body_faces,
-                    parts_list=outfit_data["parts"],
-                    fit_threshold=fit_threshold,
-                    push_offset=push_offset,
-                    morphed_body_normals=morphed_body_normals,
-                    base_body_normals=base_body_normals,
-                    use_sdf=use_sdf,
-                    enable_gpu=enable_gpu,
-                    sdf_capture_radius=sdf_capture_radius,
-                    sdf_iterations=sdf_iterations,
-                )
-            elif deform_algo == "rmls":
-                deformed_results = fit_rmls(
-                    base_body_verts=original_body_verts,
-                    morphed_body_verts=target_body_verts,
-                    parts_list=outfit_data["parts"],
-                    fit_threshold=fit_threshold,
-                    push_offset=push_offset,
-                    morphed_body_normals=morphed_body_normals,
-                    base_body_normals=base_body_normals,
-                    use_sdf=use_sdf,
-                    enable_gpu=enable_gpu,
-                    sdf_capture_radius=sdf_capture_radius,
-                    sdf_iterations=sdf_iterations,
-                )
-            else:
-                deformed_results = fit_idw(
-                    base_body_verts=original_body_verts,
-                    morphed_body_verts=target_body_verts,
-                    parts_list=outfit_data["parts"],
-                    fit_threshold=fit_threshold,
-                    push_offset=push_offset,
-                    morphed_body_normals=morphed_body_normals,
-                    base_body_normals=base_body_normals,
-                    use_sdf=use_sdf,
-                    enable_gpu=enable_gpu,
-                    sdf_capture_radius=sdf_capture_radius,
-                    sdf_iterations=sdf_iterations,
-                )
+            deformed_results = deform_clothing(
+                base_body_verts=original_body_verts,
+                morphed_body_verts=target_body_verts,
+                parts_list=outfit_data["parts"],
+                fit_threshold=fit_threshold,
+                push_offset=push_offset,
+                morphed_body_normals=morphed_body_normals,
+                base_body_normals=base_body_normals,
+                use_sdf=use_sdf,
+                enable_gpu=enable_gpu,
+                sdf_capture_radius=sdf_capture_radius,
+                sdf_iterations=sdf_iterations,
+                deform_algo=deform_algo,
+                base_body_faces=base_body_faces,
+            )
 
             for i, part in enumerate(outfit_data["parts"]):
                 part["verts"] = deformed_results[i]["deformed_verts"]

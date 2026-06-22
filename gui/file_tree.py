@@ -386,7 +386,7 @@ class FileTree(QWidget):
         if not self.exported_root_dir or not original_path:
             return None
         try:
-            orig_rel = os.path.relpath(original_path, self.root_dir)
+            orig_rel = os.path.relpath(original_path, self.root_dir).replace("\\", "/")
             exported_rels = self._outfit_index.get(orig_rel)
             if exported_rels:
                 # exported_rels 中的路径是相对于 project_root 的（如 exported_outfit/damiane/...）
