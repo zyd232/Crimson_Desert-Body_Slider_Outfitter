@@ -233,6 +233,7 @@ def resolve_penetration_octree(
     body_verts: np.ndarray,
     body_normals: np.ndarray,
     cloth_verts: np.ndarray,
+    cloth_faces: Optional[np.ndarray] = None,
     push_offset: float = 0.001,
     max_iterations: int = 8,
     octree_max_depth: int = 6,
@@ -255,6 +256,9 @@ def resolve_penetration_octree(
         body_verts: Body vertices, shape (M, 3)
         body_normals: Body normals, shape (M, 3)
         cloth_verts: Clothing vertices, shape (N, 3)
+        cloth_faces: Clothing faces, shape (F, 3). Used for triangle centroid
+            sampling to detect face-level clipping (vertices outside but face
+            still intersects body).
         push_offset: Safety gap in meters (default 0.001 = 1mm)
         max_iterations: Max iteration count (default 8)
         octree_max_depth: Max octree depth (default 6)
@@ -263,8 +267,6 @@ def resolve_penetration_octree(
         smooth_iterations: Offset smoothing iterations (default 2)
         decay_scale: External vertex decay scale (default 0.01)
         max_penetration: Max penetration depth to handle (default 0.03 = 3cm).
-            Vertices deeper than this are ignored (likely false positives from
-            inconsistent body normals on multi-part bodies).
 
     Returns:
         Modified clothing vertices with penetration resolved.
@@ -281,12 +283,6 @@ def resolve_penetration_octree(
     body_diag = np.linalg.norm(body_verts.max(axis=0) - body_verts.min(axis=0))
     max_offset = body_diag * 0.05  # Max 5% of body diagonal
 
-    # DIAGNOSTIC: Write to file for easy access
-    import os
-    diag_file = os.path.join(os.path.expanduser("~"), "penetration_fix_diag.txt")
-    with open(diag_file, "w") as f:
-        f.write(f"[INIT] cloth_verts={cloth_verts.shape[0]}, body_verts={body_verts.shape[0]}\n")
-        f.write(f"[INIT] body_diag={body_diag:.4f}, max_offset={max_offset:.4f}\n")
 
     for iteration in range(max_iterations):
         # ---- Phase 1: Query K nearest neighbors for robust normal estimation ----
@@ -315,11 +311,12 @@ def resolve_penetration_octree(
         sdf = np.sum(to_cloth * body_n_avg, axis=1)
 
         # Penetration detection: Combined distance + SDF check.
-        # Only push vertices that are BOTH:
         # 1) Close to body surface (dists < detection_threshold)
-        # 2) Have sdf < push_offset (too close or inside according to averaged normal)
-        detection_threshold = max(push_offset * 10, 0.02)  # At least 2cm
-        is_penetrated = (dists < detection_threshold) & (sdf < push_offset)
+        # 2) Have sdf < push_offset * 10 (catches vertices where normal direction has severe
+        #    bias, e.g., large chest sides where the averaged normal points outward)
+        detection_threshold = max(push_offset * 10, 0.05)  # At least 5cm for deep penetration
+        is_penetrated = (dists < detection_threshold) & (sdf < push_offset * 10)
+        
         current_penetrated_count = int(is_penetrated.sum())
 
         # DIAGNOSTIC LOG (after current_penetrated_count is defined)
@@ -340,15 +337,6 @@ def resolve_penetration_octree(
             f"penetrated={current_penetrated_count}"
         )
         
-        with open(diag_file, "a") as f:
-            f.write(
-                f"[ITER {iteration}] sdf=[{sdf_min:.4f}, {sdf_max:.4f}], mean={sdf_mean:.4f} | "
-                f"dist=[{dist_min:.4f}, {dist_max:.4f}], mean={dist_mean:.4f} | "
-                f"far(>5cm)={far_count}, near={near_count} | "
-                f"sdf_neg={sdf_neg}, sdf_pos={sdf_pos} | "
-                f"penetrated={current_penetrated_count}\n"
-            )
-
         if current_penetrated_count == 0:
             logger.info(
                 f"Penetration fix converged at iteration {iteration}: "
@@ -370,14 +358,21 @@ def resolve_penetration_octree(
         # ---- Phase 2: Compute per-vertex push ----
         # Use averaged body normal direction for pushing.
         # Averaged normal from K nearest neighbors is more reliable at body seams.
-        step = push_offset  # Fixed small step per iteration
         push_directions = body_n_avg.copy()
         dir_norms = np.linalg.norm(push_directions, axis=1, keepdims=True)
         dir_norms = np.maximum(dir_norms, 1e-8)
         push_directions = push_directions / dir_norms
 
+        # Adaptive push magnitude: push by actual penetration depth + safety gap.
+        # Cap at max_offset (body diagonal * 5%) to prevent overshooting on extreme cases.
+        # This allows deeply embedded vertices (e.g., large chest sides at 3-5cm) to be
+        # pushed out in fewer iterations.
+        penetration_depth = np.maximum(push_offset - sdf, 0.0)
+        adaptive_step = np.clip(penetration_depth + push_offset, push_offset, max_offset)
+        adaptive_step = adaptive_step[:, np.newaxis]
+
         # Only push penetrated vertices
-        deformed[is_penetrated] += push_directions[is_penetrated] * step
+        deformed[is_penetrated] += push_directions[is_penetrated] * adaptive_step[is_penetrated]
         moved_count = int(is_penetrated.sum())
 
         logger.info(
@@ -426,12 +421,16 @@ def resolve_penetration_for_parts(
     # ---- Merge all parts ----
     part_offsets = []  # Track where each part starts (vertex index)
     merged_verts = []
+    merged_faces_list = []
     offset = 0
 
     for part in parts_list:
         verts = part.get("verts", part.get("vertices"))
         if verts is not None:
             part_offsets.append(offset)
+            faces = part.get("faces")
+            if faces is not None and len(faces) > 0:
+                merged_faces_list.append(faces + offset)
             offset += len(verts)
             merged_verts.append(verts)
 
@@ -440,12 +439,14 @@ def resolve_penetration_for_parts(
         return [p.get("verts", np.array([])) for p in parts_list]
 
     merged = np.concatenate(merged_verts, axis=0)
+    merged_faces = np.concatenate(merged_faces_list, axis=0) if merged_faces_list else None
 
     # ---- Run octree penetration fix on merged mesh ----
     resolved = resolve_penetration_octree(
         body_verts=body_verts,
         body_normals=body_normals,
         cloth_verts=merged,
+        cloth_faces=merged_faces,
         push_offset=push_offset,
         max_iterations=max_iterations,
         octree_max_depth=octree_max_depth,

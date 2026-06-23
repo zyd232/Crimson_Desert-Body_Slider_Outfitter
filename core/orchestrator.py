@@ -116,7 +116,10 @@ def deform_clothing(
             resolved_verts = resolve_penetration_for_parts(
                 body_verts=morphed_body_verts,
                 body_normals=morphed_body_normals,
-                parts_list=[{"verts": r["deformed_verts"]} for r in results],
+                parts_list=[
+                    {"verts": results[i]["deformed_verts"], "faces": parts_list[i].get("faces")}
+                    for i in range(len(results))
+                ],
                 push_offset=penetration_fix_push_offset,
                 max_iterations=penetration_fix_max_iterations,
                 smooth_iterations=penetration_fix_smooth_iterations,
