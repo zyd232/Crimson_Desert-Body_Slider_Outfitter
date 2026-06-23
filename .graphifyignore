@@ -8,6 +8,7 @@ error_report/
 exported_outfit/
 original_body/
 original_outfit/
+plans/
 target_body/
 venv/
 build.bat

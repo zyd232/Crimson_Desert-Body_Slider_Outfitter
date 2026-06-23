@@ -75,6 +75,15 @@
   "label_sdf_iterations": "SDF 迭代次数",
   "label_sdf_iterations_tip": "SDF 碰撞迭代次数。越多 = 防穿透越强，速度越慢。",
 
+  "group_penetration_fix": "穿透修复",
+  "label_use_penetration_fix": "启用穿透修复",
+  "label_pf_push_offset": "修复安全间隙",
+  "label_pf_push_offset_tip": "修复后服装与身体的安全距离（米）。默认 0.001 = 1mm。",
+  "label_pf_max_iterations": "修复最大迭代",
+  "label_pf_max_iterations_tip": "穿透修复最大迭代次数。超大胸部建议 10~15。",
+  "label_pf_smooth_iterations": "修复平滑迭代",
+  "label_pf_smooth_iterations_tip": "偏移量平滑迭代次数。0=不平滑，过大导致偏移量衰减。",
+
   "label_enable_gpu": "GPU 加速",
   "label_enable_gpu_no_cuda": "GPU 加速（未检测到 NVIDIA CUDA）",
   "label_enable_gpu_tip": "使用 NVIDIA CUDA 加速 SDF 迭代。关闭 SDF 模式时禁用。",

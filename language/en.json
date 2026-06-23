@@ -75,6 +75,15 @@
   "label_sdf_iterations": "SDF Iterations",
   "label_sdf_iterations_tip": "Number of SDF collision iterations. More = stronger anti-penetration, slower.",
 
+  "group_penetration_fix": "Penetration Fix",
+  "label_use_penetration_fix": "Enable Penetration Fix",
+  "label_pf_push_offset": "Fix Safety Gap",
+  "label_pf_push_offset_tip": "Safety distance (m) between clothing and body after fix. Default 0.001 = 1mm.",
+  "label_pf_max_iterations": "Fix Max Iterations",
+  "label_pf_max_iterations_tip": "Max iterations for penetration fix. Use 10-15 for very large breasts.",
+  "label_pf_smooth_iterations": "Fix Smooth Iterations",
+  "label_pf_smooth_iterations_tip": "Offset smoothing iterations. 0=none, too high causes offset decay.",
+
   "label_enable_gpu": "GPU Acceleration",
   "label_enable_gpu_no_cuda": "GPU Acceleration (NVIDIA CUDA not detected)",
   "label_enable_gpu_tip": "Use NVIDIA CUDA for fast SDF iteration. Disabled when SDF Mode is off.",

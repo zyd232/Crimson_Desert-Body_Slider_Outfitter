@@ -74,6 +74,15 @@
   "label_sdf_iterations": "SDF 반복 횟수",
   "label_sdf_iterations_tip": "SDF 충돌 반복 횟수. 많을수록 방수 효과가 강해지지만 속도가 느려집니다.",
 
+  "group_penetration_fix": "침투 수정",
+  "label_use_penetration_fix": "침투 수정 사용",
+  "label_pf_push_offset": "수정 안전 간격",
+  "label_pf_push_offset_tip": "수정 후 의류와 몸체 사이의 안전 거리(m). 기본값 0.001 = 1mm.",
+  "label_pf_max_iterations": "수정 최대 반복",
+  "label_pf_max_iterations_tip": "침투 수정 최대 반복 횟수. 매우 큰 경우 10~15 권장.",
+  "label_pf_smooth_iterations": "수정 매끄러운 반복",
+  "label_pf_smooth_iterations_tip": "오프셋 매끄러운 반복 횟수. 0=없음, 너무 높으면 오프셋이 감소합니다.",
+
   "label_enable_gpu": "GPU 가속",
   "label_enable_gpu_no_cuda": "GPU 가속 (NVIDIA CUDA 미감지)",
   "label_enable_gpu_tip": "빠른 SDF 반복을 위해 NVIDIA CUDA를 사용합니다. SDF 모드가 꺼지면 비활성화됩니다.",

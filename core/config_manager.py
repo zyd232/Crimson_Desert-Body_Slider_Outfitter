@@ -38,6 +38,11 @@ class ConfigManager:
     DEFAULT_SDF_ITERATIONS = 3
     # Deformation algorithm selection: "idw", "rmls", "bsw"
     DEFAULT_DEFORM_ALGO = "rmls"
+    # Penetration fix defaults (Octree-based)
+    DEFAULT_USE_PENETRATION_FIX = False
+    DEFAULT_PENETRATION_FIX_PUSH_OFFSET = 0.001
+    DEFAULT_PENETRATION_FIX_MAX_ITERATIONS = 8
+    DEFAULT_PENETRATION_FIX_SMOOTH_ITERATIONS = 2
 
     # Parallel processing defaults
     # - Auto mode: min(max(1, cpu_count or 4), 8)
@@ -362,6 +367,53 @@ class ConfigManager:
 
     def save_sdf_iterations(self, value: int):
         self.set("sdf_iterations", int(value))
+
+    # ---------- Penetration Fix (Octree-based) ----------
+
+    def load_use_penetration_fix(self) -> bool:
+        return bool(self.get("use_penetration_fix", self.DEFAULT_USE_PENETRATION_FIX))
+
+    def save_use_penetration_fix(self, value: bool):
+        self.set("use_penetration_fix", bool(value))
+
+    def load_penetration_fix_push_offset(self) -> float:
+        v = self.get("penetration_fix_push_offset")
+        try:
+            v = float(v)
+        except (TypeError, ValueError):
+            v = None
+        if v is None or v <= 0:
+            return self.DEFAULT_PENETRATION_FIX_PUSH_OFFSET
+        return v
+
+    def save_penetration_fix_push_offset(self, value: float):
+        self.set("penetration_fix_push_offset", float(value))
+
+    def load_penetration_fix_max_iterations(self) -> int:
+        v = self.get("penetration_fix_max_iterations")
+        try:
+            v = int(v)
+        except (TypeError, ValueError):
+            v = None
+        if v is None or v <= 0:
+            return self.DEFAULT_PENETRATION_FIX_MAX_ITERATIONS
+        return v
+
+    def save_penetration_fix_max_iterations(self, value: int):
+        self.set("penetration_fix_max_iterations", int(value))
+
+    def load_penetration_fix_smooth_iterations(self) -> int:
+        v = self.get("penetration_fix_smooth_iterations")
+        try:
+            v = int(v)
+        except (TypeError, ValueError):
+            v = None
+        if v is None or v <= 0:
+            return self.DEFAULT_PENETRATION_FIX_SMOOTH_ITERATIONS
+        return v
+
+    def save_penetration_fix_smooth_iterations(self, value: int):
+        self.set("penetration_fix_smooth_iterations", int(value))
 
     # ---------- 相机位置配置（含 wireframe 状态） ----------
 

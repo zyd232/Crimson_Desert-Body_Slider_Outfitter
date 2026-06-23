@@ -14,6 +14,7 @@ from .mesh_io import UnifiedMeshIO
 from .deformer import batch_fit_multi_part_clothing as fit_idw
 from .deformer_rmls import batch_fit_multi_part_clothing as fit_rmls
 from .deformer_bsw import batch_fit_multi_part_clothing as fit_bsw
+from .deformer_penetration_fix import resolve_penetration_for_parts
 from .outfit_index import OutfitIndexManager
 
 logger = logging.getLogger(__name__)
@@ -39,6 +40,11 @@ def deform_clothing(
     base_body_faces=None,
     k_neighbors=5,
     mls_alpha=1.0,
+    # Penetration fix parameters
+    use_penetration_fix=False,
+    penetration_fix_push_offset=0.001,
+    penetration_fix_max_iterations=8,
+    penetration_fix_smooth_iterations=2,
 ):
     """
     统一变形算法入口。
@@ -46,13 +52,19 @@ def deform_clothing(
     所有算法共享通用参数，算法专属参数（base_body_faces, k_neighbors, mls_alpha）
     仅在对应算法使用时生效。
 
+    穿透修复参数：
+        use_penetration_fix: 是否启用八叉树穿透修复
+        penetration_fix_push_offset: 安全间隙（默认 0.001 = 1mm）
+        penetration_fix_max_iterations: 最大迭代次数（默认 8）
+        penetration_fix_smooth_iterations: 平滑迭代次数（默认 2）
+
     返回格式：
         [{"deformed_verts": np.ndarray, "deformed_normals": Optional[np.ndarray]}, ...]
     """
     if deform_algo == "bsw":
         if base_body_faces is None:
             raise ValueError("BSW 算法需要 base_body_faces 参数")
-        return fit_bsw(
+        results = fit_bsw(
             base_body_verts=base_body_verts,
             morphed_body_verts=morphed_body_verts,
             parts_list=parts_list,
@@ -67,7 +79,7 @@ def deform_clothing(
             sdf_iterations=sdf_iterations,
         )
     elif deform_algo == "rmls":
-        return fit_rmls(
+        results = fit_rmls(
             base_body_verts=base_body_verts,
             morphed_body_verts=morphed_body_verts,
             parts_list=parts_list,
@@ -83,7 +95,7 @@ def deform_clothing(
             mls_alpha=mls_alpha,
         )
     else:  # "idw"
-        return fit_idw(
+        results = fit_idw(
             base_body_verts=base_body_verts,
             morphed_body_verts=morphed_body_verts,
             parts_list=parts_list,
@@ -96,6 +108,28 @@ def deform_clothing(
             sdf_capture_radius=sdf_capture_radius,
             sdf_iterations=sdf_iterations,
         )
+
+    # ---- Post-processing: Penetration Fix ----
+    if use_penetration_fix and morphed_body_normals is not None:
+        logger.info("Applying octree penetration fix after deformation...")
+        try:
+            resolved_verts = resolve_penetration_for_parts(
+                body_verts=morphed_body_verts,
+                body_normals=morphed_body_normals,
+                parts_list=[{"verts": r["deformed_verts"]} for r in results],
+                push_offset=penetration_fix_push_offset,
+                max_iterations=penetration_fix_max_iterations,
+                smooth_iterations=penetration_fix_smooth_iterations,
+            )
+            for i, resolved in enumerate(resolved_verts):
+                results[i]["deformed_verts"] = resolved
+            logger.info("Penetration fix applied successfully.")
+        except Exception as e:
+            logger.error(f"Penetration fix failed: {e}", exc_info=True)
+            # Fallback: return original deformation results
+            logger.warning("Falling back to original deformation results.")
+
+    return results
 
 
 # ------------------------------------------------------------------
@@ -129,6 +163,10 @@ def _deform_outfit_worker(
     target_body_path = ctx["target_body_path"]
     target_body_root_dir = ctx["target_body_root_dir"]
     outfit_root_dir = ctx["outfit_root_dir"]
+    use_penetration_fix = ctx.get("use_penetration_fix", False)
+    penetration_fix_push_offset = ctx.get("penetration_fix_push_offset", 0.001)
+    penetration_fix_max_iterations = ctx.get("penetration_fix_max_iterations", 8)
+    penetration_fix_smooth_iterations = ctx.get("penetration_fix_smooth_iterations", 2)
 
     # 加载 outfit（通过 mesh_io）
     outfit_data = UnifiedMeshIO.load_mesh_as_numpy(outfit_path)
@@ -148,6 +186,10 @@ def _deform_outfit_worker(
         sdf_iterations=sdf_iterations,
         deform_algo=deform_algo,
         base_body_faces=base_body_faces,
+        use_penetration_fix=use_penetration_fix,
+        penetration_fix_push_offset=penetration_fix_push_offset,
+        penetration_fix_max_iterations=penetration_fix_max_iterations,
+        penetration_fix_smooth_iterations=penetration_fix_smooth_iterations,
     )
 
     # 写回变形结果
@@ -267,6 +309,11 @@ class OutfitterOrchestrator:
         max_workers: int = 1,
         index: Optional[OutfitIndexManager] = None,
         save_index: bool = True,
+        # Penetration fix parameters
+        use_penetration_fix: bool = False,
+        penetration_fix_push_offset: float = 0.001,
+        penetration_fix_max_iterations: int = 8,
+        penetration_fix_smooth_iterations: int = 2,
     ) -> bool:
         """
         针对单个 target body，按新路径规则批量处理 outfit：
@@ -308,15 +355,61 @@ class OutfitterOrchestrator:
                 np.concatenate(base_faces_list, axis=0) if base_faces_list else None
             )
 
-            target_body_normals_list = [
-                p["normals"] for p in target_body_data["parts"]
-                if p["normals"] is not None
-            ]
-            morphed_body_normals = (
-                np.concatenate(target_body_normals_list, axis=0)
-                if target_body_normals_list
+            # Build unified faces for morphed body (with vertex offsets applied)
+            morphed_body_faces_list = []
+            _vert_offset = 0
+            for p in target_body_data["parts"]:
+                faces = p.get("faces")
+                if faces is not None:
+                    morphed_body_faces_list.append(faces + _vert_offset)
+                _vert_offset += len(p["verts"])
+            morphed_body_faces = (
+                np.concatenate(morphed_body_faces_list, axis=0)
+                if morphed_body_faces_list
                 else None
             )
+
+            # Recompute normals from geometry for consistent normals at body seams
+            if morphed_body_faces is not None and len(morphed_body_faces) > 0:
+                try:
+                    v = target_body_verts
+                    f = morphed_body_faces
+                    v0 = v[f[:, 0]]
+                    v1 = v[f[:, 1]]
+                    v2 = v[f[:, 2]]
+                    face_normals = np.cross(v1 - v0, v2 - v0)
+                    fn_norms = np.linalg.norm(face_normals, axis=1, keepdims=True)
+                    fn_norms = np.maximum(fn_norms, 1e-8)
+                    face_normals = face_normals / fn_norms
+                    morphed_body_normals = np.zeros_like(v)
+                    np.add.at(morphed_body_normals, f[:, 0], face_normals)
+                    np.add.at(morphed_body_normals, f[:, 1], face_normals)
+                    np.add.at(morphed_body_normals, f[:, 2], face_normals)
+                    vn_norms = np.linalg.norm(morphed_body_normals, axis=1, keepdims=True)
+                    vn_norms = np.maximum(vn_norms, 1e-8)
+                    morphed_body_normals = morphed_body_normals / vn_norms
+                    logger.info("Recomputed morphed body normals from geometry (seam-consistent).")
+                except Exception as _e:
+                    logger.warning(f"Failed to recompute normals: {_e}. Using original normals.")
+                    target_body_normals_list = [
+                        p["normals"] for p in target_body_data["parts"]
+                        if p["normals"] is not None
+                    ]
+                    morphed_body_normals = (
+                        np.concatenate(target_body_normals_list, axis=0)
+                        if target_body_normals_list
+                        else None
+                    )
+            else:
+                target_body_normals_list = [
+                    p["normals"] for p in target_body_data["parts"]
+                    if p["normals"] is not None
+                ]
+                morphed_body_normals = (
+                    np.concatenate(target_body_normals_list, axis=0)
+                    if target_body_normals_list
+                    else None
+                )
 
             original_body_normals_list = [
                 p["normals"] for p in original_body_data["parts"]
@@ -376,6 +469,10 @@ class OutfitterOrchestrator:
                     cancel_callback=cancel_callback,
                     total_outfits=total_outfits,
                     save_index=(own_index and save_index),
+                    use_penetration_fix=use_penetration_fix,
+                    penetration_fix_push_offset=penetration_fix_push_offset,
+                    penetration_fix_max_iterations=penetration_fix_max_iterations,
+                    penetration_fix_smooth_iterations=penetration_fix_smooth_iterations,
                 )
             else:
                 # 并行处理：使用 ProcessPoolExecutor 以利用多核 CPU
@@ -397,6 +494,10 @@ class OutfitterOrchestrator:
                     "target_body_path": target_body_path,
                     "target_body_root_dir": target_body_root_dir,
                     "outfit_root_dir": outfit_root_dir,
+                    "use_penetration_fix": use_penetration_fix,
+                    "penetration_fix_push_offset": penetration_fix_push_offset,
+                    "penetration_fix_max_iterations": penetration_fix_max_iterations,
+                    "penetration_fix_smooth_iterations": penetration_fix_smooth_iterations,
                 }
 
                 cancelled = False
@@ -485,6 +586,10 @@ class OutfitterOrchestrator:
         cancel_callback,
         total_outfits,
         save_index,
+        use_penetration_fix=False,
+        penetration_fix_push_offset=0.001,
+        penetration_fix_max_iterations=8,
+        penetration_fix_smooth_iterations=2,
     ) -> bool:
         """
         串行执行 outfit 处理（原有逻辑保持不变）。
@@ -519,6 +624,10 @@ class OutfitterOrchestrator:
                 sdf_iterations=sdf_iterations,
                 deform_algo=deform_algo,
                 base_body_faces=base_body_faces,
+                use_penetration_fix=use_penetration_fix,
+                penetration_fix_push_offset=penetration_fix_push_offset,
+                penetration_fix_max_iterations=penetration_fix_max_iterations,
+                penetration_fix_smooth_iterations=penetration_fix_smooth_iterations,
             )
 
             for i, part in enumerate(outfit_data["parts"]):

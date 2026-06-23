@@ -622,6 +622,26 @@ class OutfitterMainWindow(QMainWindow, FramelessWindowMixin):
         except Exception:
             pass
 
+        # Penetration Fix controls
+        try:
+            g = getattr(self, "_pf_group", None)
+            if g is not None:
+                if hasattr(g, "_title_label") and g._title_label:
+                    g._title_label.setText(self.T["group_penetration_fix"])
+                elif hasattr(g, "setTitle"):
+                    g.setTitle(self.T["group_penetration_fix"])
+        except Exception:
+            pass
+
+        if hasattr(self, "chk_use_penetration_fix"):
+            self.chk_use_penetration_fix.setText(self.T["label_use_penetration_fix"])
+        if hasattr(self, "lbl_pf_push_offset"):
+            self.lbl_pf_push_offset.setText(self.T["label_pf_push_offset"])
+        if hasattr(self, "lbl_pf_max_iterations"):
+            self.lbl_pf_max_iterations.setText(self.T["label_pf_max_iterations"])
+        if hasattr(self, "lbl_pf_smooth_iterations"):
+            self.lbl_pf_smooth_iterations.setText(self.T["label_pf_smooth_iterations"])
+
     # ------------ layout ------------
 
     def _build_layout(self, main_layout: QVBoxLayout):
@@ -1430,6 +1450,93 @@ class OutfitterMainWindow(QMainWindow, FramelessWindowMixin):
 
         params_layout.addWidget(sdf_group)
 
+        # ---- Penetration Fix Group (collapsible, default collapsed) ----
+        self._pf_group = CollapsibleGroupBox(self.T["group_penetration_fix"])
+        self._pf_group.setCollapsed(True)
+        pf_group_layout = self._pf_group.layout()
+
+        # Enable checkbox
+        pf_enable_row = QHBoxLayout()
+        pf_enable_row.setSpacing(6)
+        self.chk_use_penetration_fix = QCheckBox(self.T["label_use_penetration_fix"])
+        self.chk_use_penetration_fix.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.chk_use_penetration_fix.setChecked(self.config.load_use_penetration_fix())
+        self.chk_use_penetration_fix.stateChanged.connect(self._on_pf_mode_changed)
+        pf_enable_row.addWidget(self.chk_use_penetration_fix, stretch=1)
+        pf_group_layout.addLayout(pf_enable_row)
+
+        # Push Offset
+        pf_offset_row = QHBoxLayout()
+        pf_offset_row.setSpacing(6)
+        self.lbl_pf_push_offset = QLabel(self.T["label_pf_push_offset"])
+        self.lbl_pf_push_offset.setMinimumWidth(LABEL_WIDTH_LEFT)
+        self.spin_pf_push_offset = NoWheelSpinBox()
+        self.spin_pf_push_offset.setRange(0.0001, 0.05)
+        self.spin_pf_push_offset.setValue(self.config.load_penetration_fix_push_offset())
+        self.spin_pf_push_offset.setDecimals(4)
+        self.spin_pf_push_offset.setSingleStep(0.0001)
+        self.spin_pf_push_offset.setFixedHeight(BUTTON_HEIGHT_INPUT)
+        self.spin_pf_push_offset.valueChanged.connect(self._on_pf_push_offset_changed)
+        btn_reset_pf_offset = SmoothHoverButton(self.T["btn_reset"])
+        btn_reset_pf_offset.setObjectName("btn_base_secondary")
+        btn_reset_pf_offset.setFixedHeight(BUTTON_HEIGHT_INPUT)
+        btn_reset_pf_offset.clicked.connect(
+            lambda: self.spin_pf_push_offset.setValue(ConfigManager.DEFAULT_PENETRATION_FIX_PUSH_OFFSET))
+        pf_offset_row.addWidget(self.lbl_pf_push_offset)
+        pf_offset_row.addWidget(self.spin_pf_push_offset, stretch=1)
+        pf_offset_row.addWidget(btn_reset_pf_offset)
+        pf_group_layout.addLayout(pf_offset_row)
+
+        # Max Iterations
+        pf_iter_row = QHBoxLayout()
+        pf_iter_row.setSpacing(6)
+        self.lbl_pf_max_iterations = QLabel(self.T["label_pf_max_iterations"])
+        self.lbl_pf_max_iterations.setMinimumWidth(LABEL_WIDTH_LEFT)
+        self.edt_pf_max_iterations = IntegerOnlyLineEdit()
+        self.edt_pf_max_iterations.setStyleSheet(PARAM_INPUT_STYLE)
+        self.edt_pf_max_iterations.setFixedHeight(BUTTON_HEIGHT_INPUT)
+        self.edt_pf_max_iterations.setText(str(self.config.load_penetration_fix_max_iterations()))
+        self.edt_pf_max_iterations.textChanged.connect(self._on_pf_max_iterations_text_changed)
+        btn_reset_pf_iter = SmoothHoverButton(self.T["btn_reset"])
+        btn_reset_pf_iter.setObjectName("btn_base_secondary")
+        btn_reset_pf_iter.setFixedHeight(BUTTON_HEIGHT_INPUT)
+        btn_reset_pf_iter.clicked.connect(
+            lambda: self.edt_pf_max_iterations.setText(str(ConfigManager.DEFAULT_PENETRATION_FIX_MAX_ITERATIONS))
+        )
+        pf_iter_row.addWidget(self.lbl_pf_max_iterations)
+        pf_iter_row.addWidget(self.edt_pf_max_iterations, stretch=1)
+        pf_iter_row.addWidget(btn_reset_pf_iter)
+        pf_group_layout.addLayout(pf_iter_row)
+
+        # Smooth Iterations
+        pf_smooth_row = QHBoxLayout()
+        pf_smooth_row.setSpacing(6)
+        self.lbl_pf_smooth_iterations = QLabel(self.T["label_pf_smooth_iterations"])
+        self.lbl_pf_smooth_iterations.setMinimumWidth(LABEL_WIDTH_LEFT)
+        self.edt_pf_smooth_iterations = IntegerOnlyLineEdit()
+        self.edt_pf_smooth_iterations.setStyleSheet(PARAM_INPUT_STYLE)
+        self.edt_pf_smooth_iterations.setFixedHeight(BUTTON_HEIGHT_INPUT)
+        self.edt_pf_smooth_iterations.setText(str(self.config.load_penetration_fix_smooth_iterations()))
+        self.edt_pf_smooth_iterations.textChanged.connect(self._on_pf_smooth_iterations_text_changed)
+        btn_reset_pf_smooth = SmoothHoverButton(self.T["btn_reset"])
+        btn_reset_pf_smooth.setObjectName("btn_base_secondary")
+        btn_reset_pf_smooth.setFixedHeight(BUTTON_HEIGHT_INPUT)
+        btn_reset_pf_smooth.clicked.connect(
+            lambda: self.edt_pf_smooth_iterations.setText(str(ConfigManager.DEFAULT_PENETRATION_FIX_SMOOTH_ITERATIONS))
+        )
+        pf_smooth_row.addWidget(self.lbl_pf_smooth_iterations)
+        pf_smooth_row.addWidget(self.edt_pf_smooth_iterations, stretch=1)
+        pf_smooth_row.addWidget(btn_reset_pf_smooth)
+        pf_group_layout.addLayout(pf_smooth_row)
+
+        params_layout.addWidget(self._pf_group)
+
+        # Init PF state
+        if self.chk_use_penetration_fix.isChecked():
+            self._on_pf_mode_changed(self.chk_use_penetration_fix.checkState())
+        else:
+            self._apply_pf_gray_on_startup()
+
         # Init SDF/GPU state
         use_sdf_on_start = self.config.load_use_sdf()
         if use_sdf_on_start:
@@ -2233,6 +2340,85 @@ class OutfitterMainWindow(QMainWindow, FramelessWindowMixin):
     def _on_skip_completed_changed(self, state):
         self.config.save_skip_completed(state != 0)
 
+    # ------------ Penetration Fix handlers ------------
+
+    def _apply_pf_gray_on_startup(self):
+        pf_controls = [
+            self.lbl_pf_push_offset,
+            self.spin_pf_push_offset,
+            self.lbl_pf_max_iterations,
+            self.edt_pf_max_iterations,
+            self.lbl_pf_smooth_iterations,
+            self.edt_pf_smooth_iterations,
+        ]
+        for c in pf_controls:
+            c.setEnabled(False)
+            apply_sdf_gray_style(c, gray=True)
+
+        pf_reset_buttons = []
+        pf_group = getattr(self, "_pf_group", None)
+        if pf_group is not None:
+            for child in pf_group.findChildren(QPushButton):
+                if child.objectName() == "btn_base_secondary":
+                    pf_reset_buttons.append(child)
+        for btn in pf_reset_buttons:
+            btn.setEnabled(False)
+            apply_sdf_gray_style(btn, gray=True)
+
+    def _on_pf_mode_changed(self, state):
+        use_pf = (state != 0)
+        self.config.save_use_penetration_fix(use_pf)
+
+        pf_controls = [
+            self.lbl_pf_push_offset,
+            self.spin_pf_push_offset,
+            self.lbl_pf_max_iterations,
+            self.edt_pf_max_iterations,
+            self.lbl_pf_smooth_iterations,
+            self.edt_pf_smooth_iterations,
+        ]
+
+        pf_reset_buttons = []
+        pf_group = getattr(self, "_pf_group", None)
+        if pf_group is not None:
+            for child in pf_group.findChildren(QPushButton):
+                if child.objectName() == "btn_base_secondary":
+                    pf_reset_buttons.append(child)
+
+        if use_pf:
+            for c in pf_controls:
+                c.setEnabled(True)
+                apply_sdf_gray_style(c, gray=False)
+            for btn in pf_reset_buttons:
+                btn.setEnabled(True)
+                apply_sdf_gray_style(btn, gray=False)
+        else:
+            for c in pf_controls:
+                c.setEnabled(False)
+                apply_sdf_gray_style(c, gray=True)
+            for btn in pf_reset_buttons:
+                btn.setEnabled(False)
+                apply_sdf_gray_style(btn, gray=True)
+
+    def _on_pf_push_offset_changed(self, value: float):
+        self.config.save_penetration_fix_push_offset(value)
+
+    def _on_pf_max_iterations_text_changed(self, text: str):
+        try:
+            v = int(text)
+            if v > 0:
+                self.config.save_penetration_fix_max_iterations(v)
+        except (ValueError, TypeError):
+            pass
+
+    def _on_pf_smooth_iterations_text_changed(self, text: str):
+        try:
+            v = int(text)
+            if v >= 0:
+                self.config.save_penetration_fix_smooth_iterations(v)
+        except (ValueError, TypeError):
+            pass
+
     # ------------ show_original_body ------------
 
     @pyqtSlot(int)
@@ -2417,6 +2603,12 @@ class OutfitterMainWindow(QMainWindow, FramelessWindowMixin):
         sdf_capture_radius = float(self.spin_sdf_capture_radius.value())
         sdf_iterations = self.edt_sdf_iterations.get_value(default=ConfigManager.DEFAULT_SDF_ITERATIONS)
 
+        # Penetration fix parameters
+        use_penetration_fix = self.chk_use_penetration_fix.isChecked()
+        pf_push_offset = float(self.spin_pf_push_offset.value())
+        pf_max_iterations = self.edt_pf_max_iterations.get_value(default=ConfigManager.DEFAULT_PENETRATION_FIX_MAX_ITERATIONS)
+        pf_smooth_iterations = self.edt_pf_smooth_iterations.get_value(default=ConfigManager.DEFAULT_PENETRATION_FIX_SMOOTH_ITERATIONS)
+
         class SingleWorker(QObject):
             progress = pyqtSignal(int, int, str)
             finished_ok = pyqtSignal(bool)
@@ -2449,6 +2641,10 @@ class OutfitterMainWindow(QMainWindow, FramelessWindowMixin):
                     deform_algo=deform_algo,
                     progress_callback=progress,
                     root_dir=self.mw.resource_dir,
+                    use_penetration_fix=use_penetration_fix,
+                    penetration_fix_push_offset=pf_push_offset,
+                    penetration_fix_max_iterations=pf_max_iterations,
+                    penetration_fix_smooth_iterations=pf_smooth_iterations,
                 )
                 self.finished_ok.emit(ok)
 
@@ -2620,6 +2816,12 @@ class OutfitterMainWindow(QMainWindow, FramelessWindowMixin):
         sdf_capture_radius = float(self.spin_sdf_capture_radius.value())
         sdf_iterations = self.edt_sdf_iterations.get_value(default=ConfigManager.DEFAULT_SDF_ITERATIONS)
 
+        # Penetration fix parameters
+        use_penetration_fix = self.chk_use_penetration_fix.isChecked()
+        pf_push_offset = float(self.spin_pf_push_offset.value())
+        pf_max_iterations = self.edt_pf_max_iterations.get_value(default=ConfigManager.DEFAULT_PENETRATION_FIX_MAX_ITERATIONS)
+        pf_smooth_iterations = self.edt_pf_smooth_iterations.get_value(default=ConfigManager.DEFAULT_PENETRATION_FIX_SMOOTH_ITERATIONS)
+
         max_workers = self.config.load_max_workers()
         if enable_gpu:
             max_workers = 1
@@ -2741,6 +2943,10 @@ class OutfitterMainWindow(QMainWindow, FramelessWindowMixin):
                                 max_workers=max_workers,
                                 index=shared_index,
                                 save_index=False,
+                                use_penetration_fix=use_penetration_fix,
+                                penetration_fix_push_offset=pf_push_offset,
+                                penetration_fix_max_iterations=pf_max_iterations,
+                                penetration_fix_smooth_iterations=pf_smooth_iterations,
                             )
                             if target_ok:
                                 any_processed = True
