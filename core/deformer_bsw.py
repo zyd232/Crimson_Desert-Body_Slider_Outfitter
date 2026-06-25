@@ -3,9 +3,6 @@ import numpy as np
 import trimesh
 import trimesh.smoothing
 
-# 复用现有的 SDF 兜底
-from .deformer import SDFCollider
-
 logger = logging.getLogger(__name__)
 
 
@@ -18,10 +15,6 @@ def batch_fit_multi_part_clothing(
     push_offset=0.0002,
     morphed_body_normals=None,
     base_body_normals=None,
-    use_sdf=False,
-    enable_gpu=False,
-    sdf_capture_radius=0.03,
-    sdf_iterations=3
 ):
     """
     工业级 Barycentric Skin Wrap (BSW) 算法。
@@ -36,11 +29,6 @@ def batch_fit_multi_part_clothing(
     # 1. 构建原身体的 Trimesh 对象
     base_mesh = trimesh.Trimesh(vertices=base_body_verts, faces=base_body_faces, process=False)
     
-    # 初始化 SDF 碰撞器
-    collider = None
-    if use_sdf and (morphed_body_normals is not None):
-        collider = SDFCollider(morphed_body_verts, morphed_body_normals, use_gpu=enable_gpu)
-
     results = []
     
     for part in parts_list:
@@ -129,16 +117,7 @@ def batch_fit_multi_part_clothing(
         # ==========================================
         # 阶段 3：SDF 微小穿模兜底
         # ==========================================
-        if collider is not None:
-            final_verts = collider.resolve(
-                deformed_verts,
-                cloth_normals=cloth_normals,
-                push_offset=push_offset,
-                iterations=sdf_iterations,
-                max_penetration=sdf_capture_radius,
-            )
-        else:
-            final_verts = deformed_verts.copy()
+        final_verts = deformed_verts.copy()
 
         results.append({
             "deformed_verts": final_verts,

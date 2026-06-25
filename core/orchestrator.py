@@ -32,10 +32,6 @@ def deform_clothing(
     push_offset=0.0002,
     morphed_body_normals=None,
     base_body_normals=None,
-    use_sdf=False,
-    enable_gpu=False,
-    sdf_capture_radius=0.03,
-    sdf_iterations=3,
     deform_algo="rmls",
     base_body_faces=None,
     k_neighbors=5,
@@ -53,7 +49,7 @@ def deform_clothing(
     仅在对应算法使用时生效。
 
     穿透修复参数：
-        use_penetration_fix: 是否启用八叉树穿透修复
+        use_penetration_fix: 是否启用位移场穿透修复
         penetration_fix_push_offset: 安全间隙（默认 0.001 = 1mm）
         penetration_fix_max_iterations: 最大迭代次数（默认 8）
         penetration_fix_smooth_iterations: 平滑迭代次数（默认 2）
@@ -73,10 +69,6 @@ def deform_clothing(
             push_offset=push_offset,
             morphed_body_normals=morphed_body_normals,
             base_body_normals=base_body_normals,
-            use_sdf=use_sdf,
-            enable_gpu=enable_gpu,
-            sdf_capture_radius=sdf_capture_radius,
-            sdf_iterations=sdf_iterations,
         )
     elif deform_algo == "rmls":
         results = fit_rmls(
@@ -87,10 +79,6 @@ def deform_clothing(
             push_offset=push_offset,
             morphed_body_normals=morphed_body_normals,
             base_body_normals=base_body_normals,
-            use_sdf=use_sdf,
-            enable_gpu=enable_gpu,
-            sdf_capture_radius=sdf_capture_radius,
-            sdf_iterations=sdf_iterations,
             k_neighbors=k_neighbors,
             mls_alpha=mls_alpha,
         )
@@ -103,15 +91,11 @@ def deform_clothing(
             push_offset=push_offset,
             morphed_body_normals=morphed_body_normals,
             base_body_normals=base_body_normals,
-            use_sdf=use_sdf,
-            enable_gpu=enable_gpu,
-            sdf_capture_radius=sdf_capture_radius,
-            sdf_iterations=sdf_iterations,
         )
 
     # ---- Post-processing: Penetration Fix ----
     if use_penetration_fix and morphed_body_normals is not None:
-        logger.info("Applying octree penetration fix after deformation...")
+        logger.info("Applying displacement field penetration fix after deformation...")
         try:
             resolved_verts = resolve_penetration_for_parts(
                 body_verts=morphed_body_verts,
@@ -157,10 +141,6 @@ def _deform_outfit_worker(
     base_body_normals = ctx["base_body_normals"]
     fit_threshold = ctx["fit_threshold"]
     push_offset = ctx["push_offset"]
-    use_sdf = ctx["use_sdf"]
-    enable_gpu = ctx["enable_gpu"]
-    sdf_capture_radius = ctx["sdf_capture_radius"]
-    sdf_iterations = ctx["sdf_iterations"]
     deform_algo = ctx["deform_algo"]
     output_directory = ctx["output_directory"]
     target_body_path = ctx["target_body_path"]
@@ -183,10 +163,6 @@ def _deform_outfit_worker(
         push_offset=push_offset,
         morphed_body_normals=morphed_body_normals,
         base_body_normals=base_body_normals,
-        use_sdf=use_sdf,
-        enable_gpu=enable_gpu,
-        sdf_capture_radius=sdf_capture_radius,
-        sdf_iterations=sdf_iterations,
         deform_algo=deform_algo,
         base_body_faces=base_body_faces,
         use_penetration_fix=use_penetration_fix,
@@ -301,10 +277,6 @@ class OutfitterOrchestrator:
         target_body_root_dir: str,
         fit_threshold: float = 0.12,
         push_offset: float = 0.0002,
-        use_sdf: bool = False,
-        enable_gpu: bool = False,
-        sdf_capture_radius: float = 0.03,
-        sdf_iterations: int = 3,
         deform_algo: str = "rmls",
         progress_callback: Optional[Callable[[int, int, str], None]] = None,
         root_dir: Optional[str] = None,
@@ -461,10 +433,6 @@ class OutfitterOrchestrator:
                     base_body_normals=base_body_normals,
                     fit_threshold=fit_threshold,
                     push_offset=push_offset,
-                    use_sdf=use_sdf,
-                    enable_gpu=enable_gpu,
-                    sdf_capture_radius=sdf_capture_radius,
-                    sdf_iterations=sdf_iterations,
                     deform_algo=deform_algo,
                     progress_callback=progress_callback,
                     index=index,
@@ -488,10 +456,6 @@ class OutfitterOrchestrator:
                     "base_body_normals": base_body_normals,
                     "fit_threshold": fit_threshold,
                     "push_offset": push_offset,
-                    "use_sdf": use_sdf,
-                    "enable_gpu": enable_gpu,
-                    "sdf_capture_radius": sdf_capture_radius,
-                    "sdf_iterations": sdf_iterations,
                     "deform_algo": deform_algo,
                     "output_directory": output_directory,
                     "target_body_path": target_body_path,
@@ -578,10 +542,6 @@ class OutfitterOrchestrator:
         base_body_normals,
         fit_threshold,
         push_offset,
-        use_sdf,
-        enable_gpu,
-        sdf_capture_radius,
-        sdf_iterations,
         deform_algo,
         progress_callback,
         index,
@@ -621,10 +581,6 @@ class OutfitterOrchestrator:
                 push_offset=push_offset,
                 morphed_body_normals=morphed_body_normals,
                 base_body_normals=base_body_normals,
-                use_sdf=use_sdf,
-                enable_gpu=enable_gpu,
-                sdf_capture_radius=sdf_capture_radius,
-                sdf_iterations=sdf_iterations,
                 deform_algo=deform_algo,
                 base_body_faces=base_body_faces,
                 use_penetration_fix=use_penetration_fix,

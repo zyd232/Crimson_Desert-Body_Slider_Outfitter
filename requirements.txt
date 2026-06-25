@@ -6,3 +6,4 @@ scipy
 cupy-cuda12x
 pyinstaller
 zstandard
+numba

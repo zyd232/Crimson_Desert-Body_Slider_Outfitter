@@ -59,7 +59,6 @@ from core.character_pack_importer import (
     CharacterPackError,
 )
 from core.character_manager import CharacterManager
-from core.deformer import HAS_GPU
 from core.i18n import (
     scan_available_languages,
     TranslationProxy,
@@ -83,7 +82,7 @@ from .styles import (
     PARAM_HINT_LABEL_STYLE,
     PARAM_INPUT_STYLE,
     DEFORM_ALGO_COMBO_STYLE,
-    apply_sdf_gray_style,
+    apply_gray_style,
     CONFIRM_DIALOG_TITLE_BAR_STYLE,
     CONFIRM_DIALOG_TITLE_LABEL_STYLE,
     CONFIRM_DIALOG_CLOSE_BUTTON_STYLE,
@@ -480,20 +479,6 @@ class OutfitterMainWindow(QMainWindow, FramelessWindowMixin):
             self.lbl_fit_threshold.setText(self.T["label_fit_threshold"])
         if hasattr(self, "lbl_push_offset"):
             self.lbl_push_offset.setText(self.T["label_push_offset"])
-        if hasattr(self, "lbl_sdf_capture_radius"):
-            self.lbl_sdf_capture_radius.setText(self.T["label_sdf_capture_radius"])
-        if hasattr(self, "lbl_sdf_iterations"):
-            self.lbl_sdf_iterations.setText(self.T["label_sdf_iterations"])
-
-        if hasattr(self, "chk_use_sdf"):
-            self.chk_use_sdf.setText(self.T["label_use_sdf"])
-        if hasattr(self, "chk_enable_gpu"):
-            self.chk_enable_gpu.setText(
-                self.T["label_enable_gpu_no_cuda"]
-                if (not HAS_GPU and self.chk_use_sdf.isChecked())
-                else self.T["label_enable_gpu"]
-            )
-
         if hasattr(self, "cmb_deform_algo"):
             self.cmb_deform_algo.blockSignals(True)
             self.cmb_deform_algo.setItemText(0, self.T["algo_idw"])
@@ -565,15 +550,6 @@ class OutfitterMainWindow(QMainWindow, FramelessWindowMixin):
                 g.setTitle(self.T["group_parameters"])
         except Exception:
             pass
-
-        try:
-            g = getattr(self, "_sdf_group", None)
-            if g is not None:
-                if hasattr(g, "_title_label") and g._title_label:
-                    g._title_label.setText(self.T["group_sdf_mode"])
-                elif hasattr(g, "setTitle"):
-                    g.setTitle(self.T["group_sdf_mode"])
-        except Exception:
             pass
 
         try:
@@ -605,20 +581,6 @@ class OutfitterMainWindow(QMainWindow, FramelessWindowMixin):
             lbl = getattr(self, "_algo_hint", None)
             if lbl is not None:
                 lbl.setText(self.T["label_deform_algo_tip"])
-        except Exception:
-            pass
-
-        try:
-            lbl = getattr(self, "_sdf_hint", None)
-            if lbl is not None:
-                lbl.setText(self.T["label_use_sdf_tip"])
-        except Exception:
-            pass
-
-        try:
-            lbl = getattr(self, "_gpu_hint", None)
-            if lbl is not None:
-                lbl.setText(self.T["label_enable_gpu_tip"])
         except Exception:
             pass
 
@@ -1360,96 +1322,6 @@ class OutfitterMainWindow(QMainWindow, FramelessWindowMixin):
         self._algo_hint.setFixedHeight(24)
         params_layout.addWidget(self._algo_hint)
 
-        # SDF Mode Group (collapsible, default collapsed)
-        sdf_group = CollapsibleGroupBox(self.T["group_sdf_mode"])
-        sdf_group.setCollapsed(True)
-        self.sdf_group = sdf_group
-        self._sdf_group = sdf_group
-        sdf_group_layout = sdf_group.layout()
-
-        # Enable SDF
-        sdf_row = QHBoxLayout()
-        sdf_row.setSpacing(6)
-        self.chk_use_sdf = QCheckBox(self.T["label_use_sdf"])
-        self.chk_use_sdf.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.chk_use_sdf.setChecked(self.config.load_use_sdf())
-        self.chk_use_sdf.stateChanged.connect(self._on_sdf_mode_changed)
-        sdf_row.addWidget(self.chk_use_sdf, stretch=1)
-        sdf_group_layout.addLayout(sdf_row)
-
-        self._sdf_hint = QLabel(self.T["label_use_sdf_tip"])
-        self._sdf_hint.setWordWrap(True)
-        self._sdf_hint.setStyleSheet(PARAM_HINT_LABEL_STYLE)
-        self._sdf_hint.setFixedHeight(24)
-        sdf_group_layout.addWidget(self._sdf_hint)
-
-        # SDF Capture Radius
-        sdf_radius_row = QHBoxLayout()
-        sdf_radius_row.setSpacing(6)
-        self.lbl_sdf_capture_radius = QLabel(self.T["label_sdf_capture_radius"])
-        self.lbl_sdf_capture_radius.setMinimumWidth(LABEL_WIDTH_LEFT)
-        self.spin_sdf_capture_radius = NoWheelSpinBox()
-        self.spin_sdf_capture_radius.setRange(0.001, 1.0)
-        self.spin_sdf_capture_radius.setValue(self.config.load_sdf_capture_radius())
-        self.spin_sdf_capture_radius.setDecimals(4)
-        self.spin_sdf_capture_radius.setSingleStep(0.001)
-        self.spin_sdf_capture_radius.setFixedHeight(BUTTON_HEIGHT_INPUT)
-        self.spin_sdf_capture_radius.valueChanged.connect(self._on_sdf_capture_radius_changed)
-        btn_reset_sdf_radius = SmoothHoverButton(self.T["btn_reset"])
-        btn_reset_sdf_radius.setObjectName("btn_base_secondary")
-        btn_reset_sdf_radius.setFixedHeight(BUTTON_HEIGHT_INPUT)
-        btn_reset_sdf_radius.clicked.connect(
-            lambda: self.spin_sdf_capture_radius.setValue(ConfigManager.DEFAULT_SDF_CAPTURE_RADIUS))
-        sdf_radius_row.addWidget(self.lbl_sdf_capture_radius)
-        sdf_radius_row.addWidget(self.spin_sdf_capture_radius, stretch=1)
-        sdf_radius_row.addWidget(btn_reset_sdf_radius)
-        sdf_group_layout.addLayout(sdf_radius_row)
-
-        # SDF Iterations
-        sdf_iter_row = QHBoxLayout()
-        sdf_iter_row.setSpacing(6)
-        self.lbl_sdf_iterations = QLabel(self.T["label_sdf_iterations"])
-        self.lbl_sdf_iterations.setMinimumWidth(LABEL_WIDTH_LEFT)
-
-        self.edt_sdf_iterations = IntegerOnlyLineEdit()
-        self.edt_sdf_iterations.setStyleSheet(PARAM_INPUT_STYLE)
-        self.edt_sdf_iterations.setFixedHeight(BUTTON_HEIGHT_INPUT)
-        self.edt_sdf_iterations.setText(str(self.config.load_sdf_iterations()))
-        self.edt_sdf_iterations.textChanged.connect(self._on_sdf_iterations_text_changed)
-
-        btn_reset_sdf_iter = SmoothHoverButton(self.T["btn_reset"])
-        btn_reset_sdf_iter.setObjectName("btn_base_secondary")
-        btn_reset_sdf_iter.setFixedHeight(BUTTON_HEIGHT_INPUT)
-        btn_reset_sdf_iter.clicked.connect(
-            lambda: self.edt_sdf_iterations.setText(str(ConfigManager.DEFAULT_SDF_ITERATIONS))
-        )
-
-        sdf_iter_row.addWidget(self.lbl_sdf_iterations)
-        sdf_iter_row.addWidget(self.edt_sdf_iterations, stretch=1)
-        sdf_iter_row.addWidget(btn_reset_sdf_iter)
-        sdf_group_layout.addLayout(sdf_iter_row)
-
-        # GPU Acceleration (Hidden - CuPy excluded from package to reduce size)
-        gpu_row = QHBoxLayout()
-        gpu_row.setSpacing(6)
-        self.chk_enable_gpu = QCheckBox(self.T["label_enable_gpu"])
-        self.chk_enable_gpu.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.chk_enable_gpu.setChecked(False)
-        self.chk_enable_gpu.setEnabled(False)
-        self.chk_enable_gpu.setVisible(False)
-        self.chk_enable_gpu.stateChanged.connect(self._on_gpu_mode_changed)
-        gpu_row.addWidget(self.chk_enable_gpu, stretch=1)
-        sdf_group_layout.addLayout(gpu_row)
-
-        self._gpu_hint = QLabel(self.T["label_enable_gpu_tip"])
-        self._gpu_hint.setWordWrap(True)
-        self._gpu_hint.setStyleSheet(PARAM_HINT_LABEL_STYLE)
-        self._gpu_hint.setFixedHeight(24)
-        self._gpu_hint.setVisible(False)
-        sdf_group_layout.addWidget(self._gpu_hint)
-
-        params_layout.addWidget(sdf_group)
-
         # ---- Penetration Fix Group (collapsible, default collapsed) ----
         self._pf_group = CollapsibleGroupBox(self.T["group_penetration_fix"])
         self._pf_group.setCollapsed(True)
@@ -1536,13 +1408,6 @@ class OutfitterMainWindow(QMainWindow, FramelessWindowMixin):
             self._on_pf_mode_changed(self.chk_use_penetration_fix.checkState())
         else:
             self._apply_pf_gray_on_startup()
-
-        # Init SDF/GPU state
-        use_sdf_on_start = self.config.load_use_sdf()
-        if use_sdf_on_start:
-            self._on_sdf_mode_changed(self.chk_use_sdf.checkState())
-        else:
-            self._apply_sdf_gray_on_startup()
 
         # Single-preview button
         self.btn_process_single = SmoothHoverButton(self.T["btn_process_single"])
@@ -2238,13 +2103,6 @@ class OutfitterMainWindow(QMainWindow, FramelessWindowMixin):
     def _on_push_offset_changed(self, value: float):
         self.config.save_push_offset(value)
 
-    def _on_sdf_capture_radius_changed(self, value: float):
-        self.config.save_sdf_capture_radius(value)
-
-    def _on_sdf_iterations_text_changed(self, text: str):
-        v = IntegerOnlyLineEdit(text).get_value(default=ConfigManager.DEFAULT_SDF_ITERATIONS)
-        self.config.save_sdf_iterations(v)
-
     def _on_deform_algo_changed(self, index):
         algo_key = self.cmb_deform_algo.currentData()
         self.config.save_deform_algo(algo_key)
@@ -2257,85 +2115,6 @@ class OutfitterMainWindow(QMainWindow, FramelessWindowMixin):
             self.config.save_max_workers(0)
         else:
             self.config.save_max_workers(int(value))
-
-    def _apply_sdf_gray_on_startup(self):
-        sdf_controls = [
-            self.lbl_sdf_capture_radius,
-            self.spin_sdf_capture_radius,
-            self.lbl_sdf_iterations,
-            self.edt_sdf_iterations,
-            self.chk_enable_gpu,
-        ]
-        sdf_reset_buttons = []
-        sdf_group = getattr(self, "sdf_group", None)
-        if sdf_group is not None:
-            for child in sdf_group.findChildren(QPushButton):
-                if child.objectName() == "btn_base_secondary":
-                    sdf_reset_buttons.append(child)
-
-        for c in sdf_controls:
-            c.setEnabled(False)
-            apply_sdf_gray_style(c, gray=True)
-
-        for btn in sdf_reset_buttons:
-            btn.setEnabled(False)
-            apply_sdf_gray_style(btn, gray=True)
-
-        self.chk_enable_gpu.setChecked(False)
-        self.config.save_enable_gpu(False)
-        self.chk_enable_gpu.setText(self.T["label_enable_gpu"])
-
-    def _on_sdf_mode_changed(self, state):
-        use_sdf = (state != 0)
-        self.config.save_use_sdf(use_sdf)
-
-        sdf_controls = [
-            self.lbl_sdf_capture_radius,
-            self.spin_sdf_capture_radius,
-            self.lbl_sdf_iterations,
-            self.edt_sdf_iterations,
-            self.chk_enable_gpu,
-        ]
-
-        sdf_reset_buttons = []
-        sdf_group = getattr(self, "sdf_group", None)
-        if sdf_group is not None:
-            for child in sdf_group.findChildren(QPushButton):
-                if child.objectName() == "btn_base_secondary":
-                    sdf_reset_buttons.append(child)
-
-        if use_sdf:
-            for c in sdf_controls:
-                c.setEnabled(True)
-                apply_sdf_gray_style(c, gray=False)
-
-            for btn in sdf_reset_buttons:
-                btn.setEnabled(True)
-                apply_sdf_gray_style(btn, gray=False)
-
-            if HAS_GPU:
-                self.chk_enable_gpu.setEnabled(True)
-            else:
-                self.chk_enable_gpu.setEnabled(False)
-                self.chk_enable_gpu.setChecked(False)
-                self.config.save_enable_gpu(False)
-                self.chk_enable_gpu.setText(self.T["label_enable_gpu_no_cuda"])
-        else:
-            for c in sdf_controls:
-                c.setEnabled(False)
-                apply_sdf_gray_style(c, gray=True)
-
-            for btn in sdf_reset_buttons:
-                btn.setEnabled(False)
-                apply_sdf_gray_style(btn, gray=True)
-
-            self.chk_enable_gpu.setChecked(False)
-            self.config.save_enable_gpu(False)
-            self.chk_enable_gpu.setText(self.T["label_enable_gpu"])
-
-    def _on_gpu_mode_changed(self, state):
-        enable_gpu = (state != 0)
-        self.config.save_enable_gpu(enable_gpu)
 
     def _on_skip_completed_changed(self, state):
         self.config.save_skip_completed(state != 0)
@@ -2353,7 +2132,7 @@ class OutfitterMainWindow(QMainWindow, FramelessWindowMixin):
         ]
         for c in pf_controls:
             c.setEnabled(False)
-            apply_sdf_gray_style(c, gray=True)
+            apply_gray_style(c, gray=True)
 
         pf_reset_buttons = []
         pf_group = getattr(self, "_pf_group", None)
@@ -2363,7 +2142,7 @@ class OutfitterMainWindow(QMainWindow, FramelessWindowMixin):
                     pf_reset_buttons.append(child)
         for btn in pf_reset_buttons:
             btn.setEnabled(False)
-            apply_sdf_gray_style(btn, gray=True)
+            apply_gray_style(btn, gray=True)
 
     def _on_pf_mode_changed(self, state):
         use_pf = (state != 0)
@@ -2388,17 +2167,17 @@ class OutfitterMainWindow(QMainWindow, FramelessWindowMixin):
         if use_pf:
             for c in pf_controls:
                 c.setEnabled(True)
-                apply_sdf_gray_style(c, gray=False)
+                apply_gray_style(c, gray=False)
             for btn in pf_reset_buttons:
                 btn.setEnabled(True)
-                apply_sdf_gray_style(btn, gray=False)
+                apply_gray_style(btn, gray=False)
         else:
             for c in pf_controls:
                 c.setEnabled(False)
-                apply_sdf_gray_style(c, gray=True)
+                apply_gray_style(c, gray=True)
             for btn in pf_reset_buttons:
                 btn.setEnabled(False)
-                apply_sdf_gray_style(btn, gray=True)
+                apply_gray_style(btn, gray=True)
 
     def _on_pf_push_offset_changed(self, value: float):
         self.config.save_penetration_fix_push_offset(value)
@@ -2597,11 +2376,7 @@ class OutfitterMainWindow(QMainWindow, FramelessWindowMixin):
             T=self.T
         )
 
-        use_sdf = self.chk_use_sdf.isChecked()
         deform_algo = self.cmb_deform_algo.currentData() or "bsw"
-        enable_gpu = self.chk_enable_gpu.isChecked() if self.chk_enable_gpu.isEnabled() else False
-        sdf_capture_radius = float(self.spin_sdf_capture_radius.value())
-        sdf_iterations = self.edt_sdf_iterations.get_value(default=ConfigManager.DEFAULT_SDF_ITERATIONS)
 
         # Penetration fix parameters
         use_penetration_fix = self.chk_use_penetration_fix.isChecked()
@@ -2634,10 +2409,6 @@ class OutfitterMainWindow(QMainWindow, FramelessWindowMixin):
                     target_body_root_dir=self.mw.target_body_dir,
                     fit_threshold=self.fit_threshold,
                     push_offset=self.push_offset,
-                    use_sdf=use_sdf,
-                    enable_gpu=enable_gpu,
-                    sdf_capture_radius=sdf_capture_radius,
-                    sdf_iterations=sdf_iterations,
                     deform_algo=deform_algo,
                     progress_callback=progress,
                     root_dir=self.mw.resource_dir,
@@ -2810,11 +2581,7 @@ class OutfitterMainWindow(QMainWindow, FramelessWindowMixin):
 
         total_tasks = sum(len(v) for v in effective_outfits_by_target.values())
 
-        use_sdf = self.chk_use_sdf.isChecked()
         deform_algo = self.cmb_deform_algo.currentData() or "bsw"
-        enable_gpu = self.chk_enable_gpu.isChecked() if self.chk_enable_gpu.isEnabled() else False
-        sdf_capture_radius = float(self.spin_sdf_capture_radius.value())
-        sdf_iterations = self.edt_sdf_iterations.get_value(default=ConfigManager.DEFAULT_SDF_ITERATIONS)
 
         # Penetration fix parameters
         use_penetration_fix = self.chk_use_penetration_fix.isChecked()
@@ -2823,8 +2590,6 @@ class OutfitterMainWindow(QMainWindow, FramelessWindowMixin):
         pf_smooth_iterations = self.edt_pf_smooth_iterations.get_value(default=ConfigManager.DEFAULT_PENETRATION_FIX_SMOOTH_ITERATIONS)
 
         max_workers = self.config.load_max_workers()
-        if enable_gpu:
-            max_workers = 1
 
         # Progress dialog (non-modal so event loop is not blocked)
         progress_dlg = BatchProgressDialog(self, T=self.T)
@@ -2933,10 +2698,6 @@ class OutfitterMainWindow(QMainWindow, FramelessWindowMixin):
                                 fit_threshold=self.fit_threshold,
                                 push_offset=self.push_offset,
                                 root_dir=self.mw.resource_dir,
-                                use_sdf=use_sdf,
-                                enable_gpu=enable_gpu,
-                                sdf_capture_radius=sdf_capture_radius,
-                                sdf_iterations=sdf_iterations,
                                 deform_algo=deform_algo,
                                 progress_callback=cb,
                                 cancel_callback=cancel_callback,

@@ -52,13 +52,8 @@
 
   "group_original_body": "Original Body",
   "group_parameters": "Parameters",
-  "group_sdf_mode": "SDF Mode (Experimental)",
-
   "label_fit_threshold": "Attachment Radius",
   "label_push_offset": "Push Offset",
-
-  "label_use_sdf": "Enable SDF",
-  "label_use_sdf_tip": "Adaptive SDF collision solver for tight armor/underwear with large deformation.",
 
   "label_use_rmls": "Enable Rigid MLS (Preserve Hard Surfaces)",
   "label_use_rmls_tip": "Use Rigid MLS algorithm to better preserve hard surfaces like necklaces and armor.",
@@ -70,11 +65,6 @@
   "algo_rmls": "Rigid MLS (Hard Surface)",
   "algo_bsw": "BSW (High Fidelity)",
 
-  "label_sdf_capture_radius": "SDF Capture Radius",
-  "label_sdf_capture_radius_tip": "Maximum distance (m) at which SDF collision will detect penetrations.",
-  "label_sdf_iterations": "SDF Iterations",
-  "label_sdf_iterations_tip": "Number of SDF collision iterations. More = stronger anti-penetration, slower.",
-
   "group_penetration_fix": "Penetration Fix",
   "label_use_penetration_fix": "Enable Penetration Fix",
   "label_pf_push_offset": "Fix Safety Gap",
@@ -83,10 +73,6 @@
   "label_pf_max_iterations_tip": "Max iterations for penetration fix. Use 10-15 for very large breasts.",
   "label_pf_smooth_iterations": "Fix Smooth Iterations",
   "label_pf_smooth_iterations_tip": "Offset smoothing iterations. 0=none, too high causes offset decay.",
-
-  "label_enable_gpu": "GPU Acceleration",
-  "label_enable_gpu_no_cuda": "GPU Acceleration (NVIDIA CUDA not detected)",
-  "label_enable_gpu_tip": "Use NVIDIA CUDA for fast SDF iteration. Disabled when SDF Mode is off.",
 
   "group_clothing_queue": "Clothing Queue",
   "group_outfit_queue": "Outfit Queue",

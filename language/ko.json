@@ -51,13 +51,8 @@
 
   "group_original_body": "원본 바디",
   "group_parameters": "파라미터",
-  "group_sdf_mode": "SDF 모드 (실험적)",
-
   "label_fit_threshold": "부착 반경",
   "label_push_offset": "밀어내기 오프셋",
-
-  "label_use_sdf": "SDF 사용",
-  "label_use_sdf_tip": "타이트한 갑옷/속옷과 큰 변형을 위한 적응형 SDF 충돌 솔버.",
 
   "label_use_rmls": "Rigid MLS 사용 (경질 표면 유지)",
   "label_use_rmls_tip": "목걸이나 갑옷 같은 경질 표면을 더 잘 보존하려면 Rigid MLS 알고리즘을 사용합니다.",
@@ -69,11 +64,6 @@
   "algo_rmls": "Rigid MLS (경질 표면)",
   "algo_bsw": "BSW",
 
-  "label_sdf_capture_radius": "SDF 캡처 반경",
-  "label_sdf_capture_radius_tip": "SDF 충돌이 침투를 감지하는 최대 거리(m).",
-  "label_sdf_iterations": "SDF 반복 횟수",
-  "label_sdf_iterations_tip": "SDF 충돌 반복 횟수. 많을수록 방수 효과가 강해지지만 속도가 느려집니다.",
-
   "group_penetration_fix": "침투 수정",
   "label_use_penetration_fix": "침투 수정 사용",
   "label_pf_push_offset": "수정 안전 간격",
@@ -82,10 +72,6 @@
   "label_pf_max_iterations_tip": "침투 수정 최대 반복 횟수. 매우 큰 경우 10~15 권장.",
   "label_pf_smooth_iterations": "수정 매끄러운 반복",
   "label_pf_smooth_iterations_tip": "오프셋 매끄러운 반복 횟수. 0=없음, 너무 높으면 오프셋이 감소합니다.",
-
-  "label_enable_gpu": "GPU 가속",
-  "label_enable_gpu_no_cuda": "GPU 가속 (NVIDIA CUDA 미감지)",
-  "label_enable_gpu_tip": "빠른 SDF 반복을 위해 NVIDIA CUDA를 사용합니다. SDF 모드가 꺼지면 비활성화됩니다.",
 
   "group_clothing_queue": "의상 큐",
   "group_outfit_queue": "의상 큐",

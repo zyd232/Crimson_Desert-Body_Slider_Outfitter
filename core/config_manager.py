@@ -31,14 +31,9 @@ class ConfigManager:
     # Default parameters
     DEFAULT_FIT_THRESHOLD = 0.12
     DEFAULT_PUSH_OFFSET = 0.0005
-    # SDF and GPU acceleration defaults
-    DEFAULT_USE_SDF = False
-    DEFAULT_ENABLE_GPU = False
-    DEFAULT_SDF_CAPTURE_RADIUS = 0.0010
-    DEFAULT_SDF_ITERATIONS = 3
     # Deformation algorithm selection: "idw", "rmls", "bsw"
     DEFAULT_DEFORM_ALGO = "rmls"
-    # Penetration fix defaults (Octree-based)
+    # Penetration fix defaults (Displacement Field-based)
     DEFAULT_USE_PENETRATION_FIX = False
     DEFAULT_PENETRATION_FIX_PUSH_OFFSET = 0.001
     DEFAULT_PENETRATION_FIX_MAX_ITERATIONS = 8
@@ -302,22 +297,6 @@ class ConfigManager:
     def save_push_offset(self, value: float):
         self.set("push_offset", float(value))
 
-    # ---------- use_sdf（SDF 高级算法开关） ----------
-
-    def load_use_sdf(self) -> bool:
-        return bool(self.get("use_sdf", self.DEFAULT_USE_SDF))
-
-    def save_use_sdf(self, value: bool):
-        self.set("use_sdf", bool(value))
-
-    # ---------- enable_gpu（GPU 加速开关） ----------
-
-    def load_enable_gpu(self) -> bool:
-        return bool(self.get("enable_gpu", self.DEFAULT_ENABLE_GPU))
-
-    def save_enable_gpu(self, value: bool):
-        self.set("enable_gpu", bool(value))
-
     # ---------- deform_algo（主形变算法选择：idw / rmls / bsw） ----------
 
     def load_deform_algo(self) -> str:
@@ -338,37 +317,7 @@ class ConfigManager:
             v = self.DEFAULT_DEFORM_ALGO
         self.set("deform_algo", v)
 
-    # ---------- SDF Capture Radius ----------
-
-    def load_sdf_capture_radius(self) -> float:
-        v = self.get("sdf_capture_radius")
-        try:
-            v = float(v)
-        except (TypeError, ValueError):
-            v = None
-        if v is None or v <= 0:
-            return self.DEFAULT_SDF_CAPTURE_RADIUS
-        return v
-
-    def save_sdf_capture_radius(self, value: float):
-        self.set("sdf_capture_radius", float(value))
-
-    # ---------- SDF Iterations ----------
-
-    def load_sdf_iterations(self) -> int:
-        v = self.get("sdf_iterations")
-        try:
-            v = int(v)
-        except (TypeError, ValueError):
-            v = None
-        if v is None or v <= 0:
-            return self.DEFAULT_SDF_ITERATIONS
-        return v
-
-    def save_sdf_iterations(self, value: int):
-        self.set("sdf_iterations", int(value))
-
-    # ---------- Penetration Fix (Octree-based) ----------
+    # ---------- Penetration Fix (Displacement Field-based) ----------
 
     def load_use_penetration_fix(self) -> bool:
         return bool(self.get("use_penetration_fix", self.DEFAULT_USE_PENETRATION_FIX))

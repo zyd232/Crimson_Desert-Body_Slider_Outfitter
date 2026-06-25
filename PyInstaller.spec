@@ -63,6 +63,12 @@ a = Analysis(
         'numpy',
         'scipy',
         'scipy.spatial',
+        'scipy.sparse',
+
+        # Performance optimization (JIT compilation)
+        'numba',
+        'numba.core',
+        'numba.core.caching',
 
         # GUI
         'PyQt6',

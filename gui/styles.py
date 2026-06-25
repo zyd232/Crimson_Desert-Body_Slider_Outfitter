@@ -464,7 +464,7 @@ QPushButton#btn_wireframe:hover {{
 """
 
 # ==========================================
-# 9. SDF Mode: inline helper for "grayed/disabled" controls
+# 9. Gray-out helper for disabled controls
 # ==========================================
 
 SDF_DISABLED_TEXT_COLOR = "#7a6a5a"
@@ -525,10 +525,10 @@ SDF_ENABLED_BUTTON_STYLE = (
 )
 
 
-def apply_sdf_gray_style(widget, gray: bool):
+def apply_gray_style(widget, gray: bool):
     """
-    对 SDF Mode 组内控件应用灰显样式。
-    - gray=True: 关闭 SDF 时的灰暗样式。
+    对组内控件应用灰显样式。
+    - gray=True: 关闭时的灰暗样式。
     - gray=False: 恢复启用时的正常样式。
     """
     from PyQt6.QtWidgets import (

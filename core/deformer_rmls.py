@@ -9,7 +9,6 @@ from scipy.spatial import cKDTree
 
 logger = logging.getLogger(__name__)
 
-from .deformer import SDFCollider
 
 def batch_fit_multi_part_clothing(
     base_body_verts,
@@ -19,20 +18,12 @@ def batch_fit_multi_part_clothing(
     push_offset=0.0002,
     morphed_body_normals=None,
     base_body_normals=None,
-    use_sdf=False,
-    enable_gpu=False,
-    sdf_capture_radius=0.03,
-    sdf_iterations=3,
     k_neighbors=5,
     mls_alpha=1.0
 ):
     logger.info(f"Starting Rigid MLS batch fitting. Parts count: {len(parts_list)}")
 
     base_tree = cKDTree(base_body_verts)
-    
-    collider = None
-    if use_sdf and morphed_body_normals is not None:
-        collider = SDFCollider(morphed_body_verts, morphed_body_normals, use_gpu=enable_gpu)
 
     results = []
     
@@ -137,26 +128,9 @@ def batch_fit_multi_part_clothing(
         # ==========================================
         # 阶段 2: 安全的 SDF 碰撞处理
         # ==========================================
-        if collider is not None:
-            logger.info("Resolving collisions using Array-Driven SDF Collider...")
-            
-            # 【修复炸刺】：严厉限制 SDF 的搜索半径，最大不超过 2.5cm，防止抓到对侧身体
-            safe_capture_radius = min(sdf_capture_radius, 0.025)
-            
-            # 将 (N,) 的数组传给 push_offset。
-            # SDF 现在会智能地把胸部推离 0.0045，而对本来就在 0.0002 之外的腿部绑带完全不采取动作！
-            final_verts = collider.resolve(
-                deformed_verts,
-                cloth_normals=deformed_normals,
-                push_offset=dynamic_push_array,
-                iterations=sdf_iterations,
-                max_penetration=safe_capture_radius,
-            )
-        else:
-            # 未开启 SDF 时的降级处理
-            final_verts = deformed_verts.copy()
-            if cloth_normals is not None:
-                final_verts += cloth_normals * dynamic_push_array[:, np.newaxis]
+        final_verts = deformed_verts.copy()
+        if cloth_normals is not None:
+            final_verts += cloth_normals * dynamic_push_array[:, np.newaxis]
 
         results.append({
             "deformed_verts": final_verts,
