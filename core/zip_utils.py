@@ -253,7 +253,39 @@ class _ZipWriter:
             version_needed = 20
         
         local_offset = self._file.tell()
-        
+
+        # ── ZIP64 support ──
+        # When file size or file offset exceeds uint32 range, we must use
+        # ZIP64 extra fields (tag 0x0001) in both local file header and
+        # central directory entry.
+        # ZIP64 extra field values MUST appear in fixed order:
+        #   1. original size (uncompressed)
+        #   2. compressed size
+        #   3. disk start number (always 0 for us, not needed)
+        #   4. relative offset of local header
+        need_zip64 = (
+            uncompressed_size >= 0xFFFFFFFF
+            or compressed_size >= 0xFFFFFFFF
+            or local_offset >= 0xFFFFFFFF
+        )
+        if need_zip64:
+            version_needed = max(version_needed, 45)  # ZIP64 requires 4.5
+
+        # Build ZIP64 extra field data (tag 0x0001)
+        # Values must appear in strict order; only include those that overflow.
+        zip64_extra = bytearray()
+        _has_uncomp = uncompressed_size >= 0xFFFFFFFF
+        _has_comp = compressed_size >= 0xFFFFFFFF
+        _has_offset = local_offset >= 0xFFFFFFFF
+        if _has_uncomp:
+            zip64_extra.extend(struct.pack("<Q", uncompressed_size))
+        if _has_comp:
+            zip64_extra.extend(struct.pack("<Q", compressed_size))
+        # disk start number is always 0; skip unless it overflows (impossible)
+        if _has_offset:
+            zip64_extra.extend(struct.pack("<Q", local_offset))
+        zip64_extra_header = struct.pack("<HH", 0x0001, len(zip64_extra))
+
         # Local File Header
         self._file.write(struct.pack("<I", self.SIG_LOCAL))
         self._file.write(struct.pack("<H", version_needed))  # version needed
@@ -262,19 +294,33 @@ class _ZipWriter:
         self._file.write(struct.pack("<H", dos_time))  # last mod time
         self._file.write(struct.pack("<H", dos_date))  # last mod date
         self._file.write(struct.pack("<I", crc32))  # crc-32
-        self._file.write(struct.pack("<I", compressed_size))  # compressed size
-        self._file.write(struct.pack("<I", uncompressed_size))  # uncompressed size
+
+        # Write size fields (use 0xFFFFFFFF sentinel when ZIP64 needed)
+        if uncompressed_size >= 0xFFFFFFFF:
+            self._file.write(struct.pack("<I", 0xFFFFFFFF))
+        else:
+            self._file.write(struct.pack("<I", uncompressed_size))
+
+        if compressed_size >= 0xFFFFFFFF:
+            self._file.write(struct.pack("<I", 0xFFFFFFFF))
+        else:
+            self._file.write(struct.pack("<I", compressed_size))
+
         self._file.write(struct.pack("<H", len(arcname_bytes)))  # filename length
-        self._file.write(struct.pack("<H", 0))  # extra field length
+        self._file.write(struct.pack("<H", len(zip64_extra_header) + len(zip64_extra)))  # extra field length
         self._file.write(arcname_bytes)  # filename
-        
+        # Write ZIP64 extra field (only when needed)
+        if zip64_extra:
+            self._file.write(zip64_extra_header)
+            self._file.write(zip64_extra)
+
         # Write compressed data
         self._file.write(compressed_data)
-        
+
         # Central Directory Entry
         attr = 0x20  # Archive attribute (Unix) | readable
         external_attr = 0x20 << 16
-        
+
         self._central_dir.write(struct.pack("<I", self.SIG_CENTRAL))
         self._central_dir.write(struct.pack("<H", 45))  # version made by
         self._central_dir.write(struct.pack("<H", version_needed))  # version needed
@@ -283,17 +329,37 @@ class _ZipWriter:
         self._central_dir.write(struct.pack("<H", dos_time))
         self._central_dir.write(struct.pack("<H", dos_date))
         self._central_dir.write(struct.pack("<I", crc32))
-        self._central_dir.write(struct.pack("<I", compressed_size))
-        self._central_dir.write(struct.pack("<I", uncompressed_size))
+
+        # Central directory size fields (use 0xFFFFFFFF sentinel when ZIP64 needed)
+        if compressed_size >= 0xFFFFFFFF:
+            self._central_dir.write(struct.pack("<I", 0xFFFFFFFF))
+        else:
+            self._central_dir.write(struct.pack("<I", compressed_size))
+
+        if uncompressed_size >= 0xFFFFFFFF:
+            self._central_dir.write(struct.pack("<I", 0xFFFFFFFF))
+        else:
+            self._central_dir.write(struct.pack("<I", uncompressed_size))
+
         self._central_dir.write(struct.pack("<H", len(arcname_bytes)))
-        self._central_dir.write(struct.pack("<H", 0))  # extra field
+        self._central_dir.write(struct.pack("<H", len(zip64_extra_header) + len(zip64_extra)))  # extra field
         self._central_dir.write(struct.pack("<H", 0))  # file comment
         self._central_dir.write(struct.pack("<H", 0))  # disk number start
         self._central_dir.write(struct.pack("<H", 0))  # internal file attributes
         self._central_dir.write(struct.pack("<I", attr))  # external file attributes
-        self._central_dir.write(struct.pack("<I", local_offset))  # local header offset
+
+        # Central directory local header offset (use 0xFFFFFFFF sentinel when ZIP64 needed)
+        if local_offset >= 0xFFFFFFFF:
+            self._central_dir.write(struct.pack("<I", 0xFFFFFFFF))
+        else:
+            self._central_dir.write(struct.pack("<I", local_offset))
+
         self._central_dir.write(arcname_bytes)
-        
+        # Write ZIP64 extra field in central directory (only when needed)
+        if zip64_extra:
+            self._central_dir.write(zip64_extra_header)
+            self._central_dir.write(zip64_extra)
+
         self._entries += 1
 
     @staticmethod
