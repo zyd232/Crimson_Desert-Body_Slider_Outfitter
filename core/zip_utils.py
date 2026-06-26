@@ -296,23 +296,27 @@ class _ZipWriter:
         self._file.write(struct.pack("<I", crc32))  # crc-32
 
         # Write size fields (use 0xFFFFFFFF sentinel when ZIP64 needed)
-        if uncompressed_size >= 0xFFFFFFFF:
-            self._file.write(struct.pack("<I", 0xFFFFFFFF))
-        else:
-            self._file.write(struct.pack("<I", uncompressed_size))
-
+        # ZIP spec: compressed_size comes BEFORE uncompressed_size
         if compressed_size >= 0xFFFFFFFF:
             self._file.write(struct.pack("<I", 0xFFFFFFFF))
         else:
             self._file.write(struct.pack("<I", compressed_size))
 
-        self._file.write(struct.pack("<H", len(arcname_bytes)))  # filename length
-        self._file.write(struct.pack("<H", len(zip64_extra_header) + len(zip64_extra)))  # extra field length
-        self._file.write(arcname_bytes)  # filename
-        # Write ZIP64 extra field (only when needed)
+        if uncompressed_size >= 0xFFFFFFFF:
+            self._file.write(struct.pack("<I", 0xFFFFFFFF))
+        else:
+            self._file.write(struct.pack("<I", uncompressed_size))
+
+        # Build extra field only when ZIP64 data is actually needed
         if zip64_extra:
-            self._file.write(zip64_extra_header)
-            self._file.write(zip64_extra)
+            extra_data = zip64_extra_header + bytes(zip64_extra)
+        else:
+            extra_data = b""
+
+        self._file.write(struct.pack("<H", len(arcname_bytes)))  # filename length
+        self._file.write(struct.pack("<H", len(extra_data)))  # extra field length
+        self._file.write(arcname_bytes)  # filename
+        self._file.write(extra_data)
 
         # Write compressed data
         self._file.write(compressed_data)
@@ -342,7 +346,7 @@ class _ZipWriter:
             self._central_dir.write(struct.pack("<I", uncompressed_size))
 
         self._central_dir.write(struct.pack("<H", len(arcname_bytes)))
-        self._central_dir.write(struct.pack("<H", len(zip64_extra_header) + len(zip64_extra)))  # extra field
+        self._central_dir.write(struct.pack("<H", len(extra_data)))  # extra field
         self._central_dir.write(struct.pack("<H", 0))  # file comment
         self._central_dir.write(struct.pack("<H", 0))  # disk number start
         self._central_dir.write(struct.pack("<H", 0))  # internal file attributes
@@ -355,10 +359,7 @@ class _ZipWriter:
             self._central_dir.write(struct.pack("<I", local_offset))
 
         self._central_dir.write(arcname_bytes)
-        # Write ZIP64 extra field in central directory (only when needed)
-        if zip64_extra:
-            self._central_dir.write(zip64_extra_header)
-            self._central_dir.write(zip64_extra)
+        self._central_dir.write(extra_data)
 
         self._entries += 1
 
