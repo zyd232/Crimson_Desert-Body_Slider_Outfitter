@@ -4,6 +4,7 @@
 .vscode/
 build/
 char_config/
+core/version.txt
 error_report/
 exported_outfit/
 original_body/
