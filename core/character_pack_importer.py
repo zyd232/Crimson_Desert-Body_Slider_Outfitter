@@ -698,24 +698,6 @@ def export_character_and_outfits_pack(
                 else:
                     other_file_tasks.append((src_full, rel))
 
-    # Validate
-    missing_info = []
-    for (src, pac_rel, orig, debug_info) in obj_tasks:
-        if not orig:
-            rel = os.path.relpath(src, resource_dir).replace("\\", "/")
-            line = f"{rel} (pac_rel={pac_rel})"
-            if debug_info:
-                line += debug_info
-            missing_info.append(line)
-
-    if missing_info:
-        files_text = "\n".join(f"- {m}" for m in missing_info)
-        raise CharacterPackError(
-            f"Some exported outfits cannot find their original PAC files and cannot be converted.\n\n"
-            f"Affected files (with attempted PAC arcname and debug info):\n{files_text}\n\n"
-            f"Please ensure each OBJ in exported_outfit has a corresponding original PAC in original_outfit."
-        )
-
     # Step 2: parallel OBJ->PAC conversion
     total_obj = len(obj_tasks)
 
