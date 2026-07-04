@@ -65,6 +65,10 @@ def get_paths_to_clean(character_id: str, resource_dir: str) -> List[str]:
     if os.path.isdir(path):
         existing_paths.append(f"original_outfit/{character_id}")
 
+    path = os.path.join(resource_dir, "outfit_config", f"{character_id}.json")
+    if os.path.isfile(path):
+        existing_paths.append(f"outfit_config/{character_id}.json")
+
     path = os.path.join(resource_dir, "char_config", f"{character_id}.json")
     if os.path.isfile(path):
         existing_paths.append(f"char_config/{character_id}.json")
@@ -103,6 +107,7 @@ def clean_character_data(character_id: str, resource_dir: str) -> None:
     _rm_dir(os.path.join(resource_dir, "original_body", character_id))
     _rm_dir(os.path.join(resource_dir, "target_body", character_id))
     _rm_dir(os.path.join(resource_dir, "original_outfit", character_id))
+    _rm_file(os.path.join(resource_dir, "outfit_config", f"{character_id}.json"))
     _rm_file(os.path.join(resource_dir, "char_config", f"{character_id}.json"))
 
 
@@ -270,6 +275,14 @@ def import_character_pack(
                     )
                     os.makedirs(os.path.dirname(dest), exist_ok=True)
                     _extract_bytes(read_zip_string(zip_path, z, entry), dest)
+
+            # Extract outfit_config/{character_id}.json if present in the pack
+            outfit_config_entry = f"outfit_config/{character_id}.json"
+            if outfit_config_entry in all_entries:
+                outfit_config_dir = os.path.join(resource_dir, "outfit_config")
+                os.makedirs(outfit_config_dir, exist_ok=True)
+                dest = os.path.join(outfit_config_dir, f"{character_id}.json")
+                _extract_bytes(read_zip_string(zip_path, z, outfit_config_entry), dest)
 
             # 兼容 Body Slider Pro 导出的角色包：转换 outfit_index.json 格式
             _normalize_external_pack_index(
@@ -793,6 +806,10 @@ def export_character_and_outfits_pack(
                 mesh_rel = f"target_mesh/{character_id}/{rel_inside}"
                 add_staging(src_full, mesh_rel)
 
+    # 3.5) outfit_config - only the activated character's outfit config file
+    char_outfit_config_file = os.path.join(resource_dir, "outfit_config", f"{character_id}.json")
+    if os.path.isfile(char_outfit_config_file):
+        add_staging(char_outfit_config_file, f"outfit_config/{character_id}.json")
 
     # 4) original_outfit - only completed outfit files for the activated character
     #    Read outfit_index.json's "outfits" values (exported_outfit paths) and derive

@@ -414,34 +414,50 @@ class OutfitIndexManager:
         target_body_dir = self._get_target_body_dir_for_char(char_id)
         original_outfit_dir = self._get_original_outfit_dir_for_char(char_id)
 
-        # 1) 扫描 target_body 输出文件夹
+        # 1) 扫描 target_body/{char_id}/ 下的真实 mesh 文件，建立
+        #    "输出文件夹前缀(相对 output_dir)" -> "target_body 文件(相对 root_dir)"
+        #    的映射。前缀即 target_body 文件相对于 target_body_dir 去掉扩展名后的路径，
+        #    与 orchestrator.get_target_body_folder() 生成的输出目录完全一致，
+        #    因此能够正确处理任意嵌套（如 custom/<slider>/<body>）。
+        #
+        #    prefix_rel: 相对于 output_dir 的前缀（用正斜杠），与该文件在
+        #    exported_outfit/{char_id}/ 下作为子目录的前缀同义。
+        prefix_to_tb: Dict[str, str] = {}
         try:
-            for first_level_name in os.listdir(self.output_dir):
-                first_level_path = os.path.join(self.output_dir, first_level_name)
-                if not os.path.isdir(first_level_path):
-                    continue
-
-                tb_file_abs = os.path.join(target_body_dir, first_level_name)
-                tb_file_found = None
-                if os.path.isfile(tb_file_abs):
-                    tb_file_found = tb_file_abs
-                else:
-                    for ext in (".obj", ".pac"):
-                        candidate = tb_file_abs + ext
-                        if os.path.isfile(candidate):
-                            tb_file_found = candidate
-                            break
-
-                if tb_file_found:
-                    target_body_file_rel = self._normalize_path(
-                        os.path.relpath(tb_file_found, self.root_dir)
-                    )
-                    output_folder_rel = self._normalize_path(
-                        os.path.relpath(first_level_path, self.root_dir)
-                    )
-                    new_tb[target_body_file_rel] = output_folder_rel
+            if os.path.isdir(target_body_dir):
+                for troot, _, tfiles in os.walk(target_body_dir):
+                    for tfname in tfiles:
+                        if not tfname.lower().endswith((".obj", ".pac")):
+                            continue
+                        tb_file_abs = os.path.join(troot, tfname)
+                        rel_to_tb_dir = os.path.relpath(tb_file_abs, target_body_dir)
+                        folder_no_ext, _ = os.path.splitext(rel_to_tb_dir)
+                        prefix_rel = self._normalize_path(folder_no_ext)
+                        if not prefix_rel:
+                            continue
+                        tb_file_rel = self._normalize_path(
+                            os.path.relpath(tb_file_abs, self.root_dir)
+                        )
+                        # 同一前缀若存在 .obj 与 .pac，优先 .obj（与 outfits 同策略）
+                        if prefix_rel in prefix_to_tb:
+                            if tb_file_abs.lower().endswith(".obj") and not prefix_to_tb[prefix_rel].lower().endswith(".obj"):
+                                prefix_to_tb[prefix_rel] = tb_file_rel
+                        else:
+                            prefix_to_tb[prefix_rel] = tb_file_rel
         except Exception as e:
-            logger.error("Error scanning target body folders: %s", e, exc_info=True)
+            logger.error("Error scanning target body mesh files: %s", e, exc_info=True)
+
+        # 按前缀长度降序排列，确保最长（最深）前缀优先匹配，避免短前缀误吞
+        sorted_prefixes = sorted(prefix_to_tb.keys(), key=len, reverse=True)
+
+        # 据此填充 target_body_folders：output_folder_rel = exported_outfit/{char_id}/{prefix}
+        for prefix_rel in sorted_prefixes:
+            output_folder_abs = os.path.join(self.output_dir, prefix_rel)
+            if os.path.isdir(output_folder_abs):
+                output_folder_rel = self._normalize_path(
+                    os.path.relpath(output_folder_abs, self.root_dir)
+                )
+                new_tb[prefix_to_tb[prefix_rel]] = output_folder_rel
 
         # 2) 扫描所有 .obj/.pac 文件，重建 outfits 映射
         #    当存在同名的 .obj 和 .pac 时，删除 .pac 保留 .obj（索引中只记录 .obj）
@@ -494,17 +510,36 @@ class OutfitIndexManager:
 
                     fpath = os.path.join(root, fname)
                     rel_from_output = os.path.relpath(fpath, self.output_dir)
-                    rel_parts = rel_from_output.replace("\\", "/").split("/")
+                    rel_norm = self._normalize_path(rel_from_output)  # 用正斜杠
+                    rel_parts = rel_norm.split("/")
 
-                    if len(rel_parts) < 2:
-                        outfit_rel = self._normalize_path(rel_parts[0])
-                    else:
-                        outfit_rel = self._normalize_path("/".join(rel_parts[1:]))
+                    # 用 target_body 前缀精确剥离 target body 文件夹段，
+                    # 得到 outfit 自身相对路径（与导出时 outfit_rel 一致）。
+                    outfit_rel = None
+                    matched_prefix = None
+                    for prefix_rel in sorted_prefixes:
+                        # 前缀必须作为完整目录段匹配（前缀 + "/"），
+                        # 避免短前缀误匹配更深路径里同名片段。
+                        if rel_norm == prefix_rel or rel_norm.startswith(prefix_rel + "/"):
+                            tail = rel_norm[len(prefix_rel) + 1:] if len(rel_norm) > len(prefix_rel) else ""
+                            outfit_rel = self._normalize_path(tail)
+                            matched_prefix = prefix_rel
+                            break
+
+                    # 兜底：找不到任何 target_body 前缀（例如 target body 文件已外部删除，
+                    # 但 exported_outfit 中残留导出文件）。退化为仅丢弃首段，
+                    # 与旧逻辑保持兼容，尽量不丢数据。
+                    if outfit_rel is None:
+                        if len(rel_parts) < 2:
+                            outfit_rel = self._normalize_path(rel_parts[0]) if rel_parts else ""
+                        else:
+                            outfit_rel = self._normalize_path("/".join(rel_parts[1:]))
 
                     # 验证 original_outfit 中存在对应文件（不考虑扩展名），不存在则跳过
                     # exported 文件可能是 .obj，但 original 文件可能是 .pac
                     orig_base, _ = os.path.splitext(outfit_rel)
                     orig_found = False
+                    original_outfit_rel = None
                     for orig_ext in (".pac", ".obj"):
                         candidate_rel = orig_base + orig_ext
                         orig_candidate = os.path.join(original_outfit_dir, candidate_rel)

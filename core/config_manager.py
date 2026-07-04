@@ -623,6 +623,10 @@ class ConfigManager:
         if os.path.isdir(path):
             existing_paths.append(f"original_outfit/{char_id}")
 
+        path = os.path.join(self.root_dir, "outfit_config", f"{char_id}.json")
+        if os.path.isfile(path):
+            existing_paths.append(f"outfit_config/{char_id}.json")
+
         path = os.path.join(self.root_dir, "char_config", f"{char_id}.json")
         if os.path.isfile(path):
             existing_paths.append(f"char_config/{char_id}.json")
@@ -653,10 +657,21 @@ class ConfigManager:
             os.path.join(self.root_dir, "target_body", char_id),
             os.path.join(self.root_dir, "original_outfit", char_id),
         ]
+        files_to_delete = [
+            os.path.join(self.root_dir, "outfit_config", f"{char_id}.json"),
+        ]
         for d in dirs_to_delete:
             if os.path.isdir(d):
                 try:
                     shutil.rmtree(d)
+                except Exception:
+                    pass
+
+        # 删除 outfit_config/{char_id}.json
+        for f in files_to_delete:
+            if os.path.isfile(f):
+                try:
+                    os.remove(f)
                 except Exception:
                     pass
 
