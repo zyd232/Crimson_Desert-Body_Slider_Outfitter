@@ -23,7 +23,7 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 from typing import Dict, List, Optional, Set, Tuple
 
 from .version import get_version
-from .zip_utils import ZipConfig, create_zip, ZipReader
+from .zip_utils import create_zip, is_zip, read_zip_string
 
 
 class CharacterPackError(Exception):
@@ -107,11 +107,11 @@ def clean_character_data(character_id: str, resource_dir: str) -> None:
 
 
 def validate_character_pack(zip_path: str) -> Tuple[List[str], Dict, Set[str]]:
-    if not ZipReader.is_zip(zip_path):
+    if not is_zip(zip_path):
         raise CharacterPackError("The selected file is not a valid ZIP archive.")
 
     try:
-        with ZipReader(zip_path) as z:
+        with zipfile.ZipFile(zip_path, "r") as z:
             names = {n.replace("\\", "/") for n in z.namelist()}
 
             if "pack_info.json" not in names:
@@ -119,7 +119,7 @@ def validate_character_pack(zip_path: str) -> Tuple[List[str], Dict, Set[str]]:
                     "This archive does not match the Character Pack format (missing pack_info.json)."
                 )
 
-            pack_info = json.loads(z.read("pack_info.json").decode("utf-8"))
+            pack_info = json.loads(read_zip_string(zip_path, z, "pack_info.json").decode("utf-8"))
 
             if not isinstance(pack_info, dict):
                 raise CharacterPackError(
@@ -175,11 +175,11 @@ def import_character_pack(
     exported_outfit_dir = os.path.join(resource_dir, "exported_outfit")
     char_config_dir = os.path.join(resource_dir, "char_config")
 
-    if not ZipReader.is_zip(zip_path):
+    if not is_zip(zip_path):
         raise CharacterPackError("The selected file is not a valid ZIP archive.")
 
     try:
-        with ZipReader(zip_path) as z:
+        with zipfile.ZipFile(zip_path, "r") as z:
             all_entries = {n.replace("\\", "/") for n in z.namelist()}
 
             cfg_path = f"char_config/{character_id}.json".replace("\\", "/")
@@ -188,7 +188,7 @@ def import_character_pack(
                     f"Character config not found in pack: {cfg_path}"
                 )
 
-            char_cfg = json.loads(z.read(cfg_path).decode("utf-8"))
+            char_cfg = json.loads(read_zip_string(zip_path, z, cfg_path).decode("utf-8"))
             char_info = char_cfg.get("character", {})
             sliders = char_cfg.get("sliders", {})
 
@@ -215,7 +215,7 @@ def import_character_pack(
 
             dest_orig = os.path.normpath(os.path.join(original_body_dir, rel_inside))
             os.makedirs(os.path.dirname(dest_orig), exist_ok=True)
-            _extract_bytes(z.read(original_pac_rel), dest_orig)
+            _extract_bytes(read_zip_string(zip_path, z, original_pac_rel), dest_orig)
 
             paths_to_copy: List[str] = []
             for slider_key, slider_val in sliders.items():
@@ -233,7 +233,7 @@ def import_character_pack(
 
                 dest_tgt = os.path.normpath(os.path.join(target_body_dir, rel_inside))
                 os.makedirs(os.path.dirname(dest_tgt), exist_ok=True)
-                _extract_bytes(z.read(src_rel), dest_tgt)
+                _extract_bytes(read_zip_string(zip_path, z, src_rel), dest_tgt)
 
             os.makedirs(char_config_dir, exist_ok=True)
             dest_cfg = os.path.join(char_config_dir, f"{character_id}.json")
@@ -256,7 +256,7 @@ def import_character_pack(
                         os.path.join(exported_outfit_dir, character_id, rel_inside)
                     )
                     os.makedirs(os.path.dirname(dest), exist_ok=True)
-                    _extract_bytes(z.read(entry), dest)
+                    _extract_bytes(read_zip_string(zip_path, z, entry), dest)
 
             # Extract original_outfit/{character_id}/
             original_prefix = f"original_outfit/{character_id}/"
@@ -269,7 +269,7 @@ def import_character_pack(
                         os.path.join(original_outfit_dir, character_id, rel_inside)
                     )
                     os.makedirs(os.path.dirname(dest), exist_ok=True)
-                    _extract_bytes(z.read(entry), dest)
+                    _extract_bytes(read_zip_string(zip_path, z, entry), dest)
 
             # 兼容 Body Slider Pro 导出的角色包：转换 outfit_index.json 格式
             _normalize_external_pack_index(
@@ -917,21 +917,16 @@ def export_character_and_outfits_pack(
     if os.path.exists(zip_path):
         os.remove(zip_path)
 
-    zip_config = ZipConfig(
-        compression="zstd",
-        compression_level=9,
-        max_workers=max_workers,
-    )
-
-    def zip_progress(current: int, total: int):
+    def zip_progress(current: int, total: int, arcname: str = ""):
         progress = int(ZIP_MIN + (current / max(total, 1)) * (ZIP_MAX - ZIP_MIN))
         report(progress, ZIP_MAX)
 
     create_zip(
-        output_zip=zip_path,
-        file_entries=file_entries,
-        config=zip_config,
+        output_path=zip_path,
+        file_list=file_entries,
         progress_callback=zip_progress,
+        use_zstd=True,
+        zstd_level=9,
     )
 
     # Cleanup temp dir

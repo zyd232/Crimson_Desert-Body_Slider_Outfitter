@@ -8,7 +8,10 @@ __pycache__/
 graphify-out/
 /original_body/
 /original_outfit/
+/outfit_config/
 /plans/
 /target_body/
+/test/
+/tests/
 /venv/
 /config.json

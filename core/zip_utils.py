@@ -1,671 +1,797 @@
 """
-ZIP compression utilities with zstd (Method 93) support.
+zip_utils: ZIP file utilities with Zstd (Method 93) support.
 
-Implements ZIP 64-compatible archive creation and reading with:
-- zstd compression (Method 93) - default, fast and high ratio
-- DEFLATE compression (Method 8) - fallback for compatibility
-- STORED (Method 0) - for already-compressed files
+Handles:
+- Extraction of ZIP entries using standard methods and Zstd-decompressed
+  entries (compress_type == 93, as defined in ITU-T T.844 / RFC 8878).
+- Creation of Zstd-compressed (Method 93) ZIP archives with **ZIP64 support**
+  and **streaming compression** so archives and individual files exceeding
+  4 GiB can be produced without holding all data in memory.
 
-Public:
-    - ZipConfig
-    - create_zip
-    - ZipReader  (context manager for reading ZIP archives with zstd support)
+Recommended library: zstandard (pip install zstandard)
+Fallback: falls back to ZIP_DEFLATED when the library is unavailable.
+
+Design note
+-----------
+Python's built-in ``zipfile`` module raises
+``NotImplementedError: That compression method is not supported`` when it
+encounters a Zstd-compressed entry (method 93) on Python < 3.14, and even
+on >= 3.14 it may fail silently if the underlying ``zstandard`` bindings are
+missing.  To work reliably across all Python versions we **never call**
+``zf.open()`` or ``zf.read()`` for method-93 entries.  Instead we read the
+raw compressed bytes directly from the ZIP file at the correct file-offset
+and decompress them with the ``zstandard`` package.
+
+Streaming write
+---------------
+``create_zstd_zip`` writes each entry's local-file-header first as a
+placeholder, then streams the source file through a zstd ``compressobj``
+in fixed-size chunks (writing each compressed chunk to disk immediately and
+accumulating the CRC32 of the *uncompressed* data), then seeks back to
+patch the real sizes/CRC into the header.  Peak memory is therefore a
+single chunk buffer (~1 MiB), independent of file or archive size.
 """
 
-import io
 import os
 import struct
-import time
-import zlib
 import zipfile
-from typing import Callable, Iterable, List, Optional, Tuple
-
-import zstandard as zstd
+from typing import Optional
 
 
-class ZipConfig:
-    """
-    Configuration for ZIP creation.
+# ---------------------------------------------------------------------------
+# Lazy-import zstandard so the application still starts when it is absent
+# ---------------------------------------------------------------------------
+_zstd_module = None
 
-    Parameters:
-        compression: "zstd" | "deflate" | "stored"
-        compression_level: compression level (1-22 for zstd, 1-9 for deflate)
-        max_workers: kept for backward compatibility
-        min_file_size: kept for backward compatibility
-    """
-
-    def __init__(
-        self,
-        compression: str = "zstd",
-        compression_level: int = 3,
-        max_workers: int = 0,
-        min_file_size: int = 256 * 1024,
-    ):
-        self.compression = compression.lower()
-        self.compression_level = max(1, compression_level)
-        self.max_workers = max_workers
-        self.min_file_size = max(0, min_file_size)
-
-
-def _default_compress_policy(arcname: str) -> Tuple[int, int]:
-    """
-    Default compression policy for common file types.
-
-    Returns (compress_type, compresslevel):
-        - .dds, .bin: STORED (no compression)
-        - .pac: zstd level 3
-        - text-like: zstd level 3
-        - others: zstd level 3
-    """
-    low = (arcname or "").lower()
-
-    if low.endswith((".dds", ".bin")):
-        return zipfile.ZIP_STORED, 0
-
-    return 93, 3  # Method 93 = zstd
-
-
-def _dos_timestamp(
-    mtime: Optional[float] = None,
-    atime: Optional[float] = None,
-    ctime: Optional[float] = None,
-) -> Tuple[int, int]:
-    """
-    Convert Unix timestamp to DOS date/time.
-    
-    DOS date (16-bit): bits 0-4=day, 5-8=month, 9-15=year-1980
-    DOS time (16-bit): bits 0-4=sec/2, 5-10=min, 11-15=hour
-    """
-    if mtime is None:
-        mtime = time.time()
-    
-    t = time.gmtime(mtime)
-    dos_date = (((t.tm_year - 1980) & 127) << 9) | ((t.tm_mon & 15) << 4) | (t.tm_mday & 31)
-    dos_time = ((t.tm_hour & 31) << 11) | ((t.tm_min & 63) << 5) | ((t.tm_sec // 2) & 31)
-    return dos_date, dos_time
-
-
-def _get_file_info(filepath: str) -> Tuple[int, float, float]:
-    """Get file size and timestamps."""
-    stat = os.stat(filepath)
-    size = stat.st_size
-    mtime = stat.st_mtime
-    return size, mtime
-
-
-class _ZipWriter:
-    """
-    Low-level ZIP writer supporting Method 93 (zstd).
-    
-    Writes ZIP archive manually because Python's zipfile module
-    does not support Method 93.
-    """
-
-    # ZIP constants
-    SIG_LOCAL = 0x04034b50
-    SIG_CENTRAL = 0x02014b50
-    SIG_END = 0x06054b50
-    
-    # Compression methods
-    STORED = 0
-    DEFLATED = 8
-    ZSTD = 93
-
-    def __init__(self, output_path: str, compression: str = "zstd", level: int = 3):
-        self.output_path = output_path
-        self.compression = compression.lower()
-        self.level = level
-        self._file = None
-        self._central_dir = io.BytesIO()
-        self._entries = 0
-        self._total_uncompressed = 0
-        self._total_compressed = 0
-        
-        # zstd compressor
-        self._cctx = zstd.ZstdCompressor(level=level)
-
-    def __enter__(self):
-        self._file = open(self.output_path, "wb")
-        return self
-
-    def __exit__(self, *args):
-        self._close()
-        if self._file:
-            self._file.close()
-
-    def _close(self):
-        """Write central directory and end record."""
-        if self._file is None:
-            return
-
-        central_offset = self._file.tell()
-        central_data = self._central_dir.getvalue()
-        self._file.write(central_data)
-        
-        # End of Central Directory
-        end_offset = self._file.tell()
-        central_size = len(central_data)
-        
-        # Check if ZIP64 is needed
-        if self._entries >= 0xFFFF or end_offset >= 0xFFFFFFFF or central_offset >= 0xFFFFFFFF:
-            self._write_end_zip64(central_offset, central_size, end_offset)
-        
-        # Standard End of Central Directory
-        self._file.write(struct.pack("<I", self.SIG_END))
-        self._file.write(struct.pack("<HH", 0, 0))  # disk numbers
-        self._file.write(struct.pack("<HH", 
-            min(self._entries, 0xFFFF), 
-            min(self._entries, 0xFFFF)
-        ))
-        self._file.write(struct.pack("<I", min(central_size, 0xFFFFFFFF)))
-        self._file.write(struct.pack("<I", min(central_offset, 0xFFFFFFFF)))
-        self._file.write(struct.pack("<H", 0))  # comment length
-        # No comment
-
-    def _write_end_zip64(self, central_offset: int, central_size: int, end_offset: int):
-        """Write ZIP64 End of Central Directory records."""
-        # ZIP64 End of Central Directory
-        self._file.write(struct.pack("<I", 0x07064b50))  # sig
-        self._file.write(struct.pack("<Q", 44))  # size of this record (fixed)
-        self._file.write(struct.pack("<HH", 45, 39))  # version made by, version needed
-        self._file.write(struct.pack("<HH", 0, 0))  # disk numbers
-        self._file.write(struct.pack("<Q", self._entries))  # entries on disk
-        self._file.write(struct.pack("<Q", self._entries))  # total entries
-        self._file.write(struct.pack("<Q", central_size))  # central dir size
-        self._file.write(struct.pack("<Q", central_offset))  # central dir offset
-        self._file.write(struct.pack("<I", 0))  # extensible data sector (none)
-        
-        # ZIP64 End of Central Directory Locator
-        self._file.write(struct.pack("<I", 0x06064b50))  # sig
-        self._file.write(struct.pack("<I", 0))  # disk with zip64 eocd
-        self._file.write(struct.pack("<Q", self._file.tell()))  # offset of zip64 eocd
-        self._file.write(struct.pack("<I", 1))  # total disks
-
-    def write_file(
-        self,
-        src_path: str,
-        arcname: str,
-        compress_type: Optional[int] = None,
-        compress_level: Optional[int] = None,
-    ):
-        """
-        Write a file to the ZIP archive.
-        
-        Args:
-            src_path: path to source file on disk
-            arcname: name inside the archive
-            compress_type: override compression method (0=STORED, 8=DEFLATE, 93=ZSTD)
-            compress_level: override compression level
-        """
-        if compress_type is None:
-            if self.compression == "stored":
-                compress_type = self.STORED
-            elif self.compression == "deflate":
-                compress_type = self.DEFLATED
-            else:
-                compress_type = self.ZSTD
-        
-        if compress_level is None:
-            compress_level = self.level
-
-        file_size, mtime = _get_file_info(src_path)
-        dos_date, dos_time = _dos_timestamp(mtime)
-        
-        # Encode arcname
-        arcname_bytes = arcname.encode("utf-8")
-        utf_flag = 0x0800  # UTF-8 flag
-        
-        # Read file data
-        with open(src_path, "rb") as f:
-            data = f.read()
-        
-        uncompressed_size = len(data)
-        self._total_uncompressed += uncompressed_size
-        
-        # Compress
-        if compress_type == self.STORED:
-            compressed_data = data
-            crc32 = self._crc32(data)
-        elif compress_type == self.DEFLATED:
-            import zlib
-            actual_level = min(compress_level, 9) if compress_level > 0 else 1
-            # Use compressobj to produce raw deflate stream (no zlib header/trailer)
-            cobj = zlib.compressobj(actual_level, zlib.DEFLATED, -15)
-            compressed_data = cobj.compress(data) + cobj.flush()
-            crc32 = self._crc32(data)
-        else:  # ZSTD
-            actual_level = max(1, min(compress_level, 22))
-            compressed_data = self._cctx.compress(data)
-            crc32 = self._crc32(data)
-        
-        compressed_size = len(compressed_data)
-        self._total_compressed += compressed_size
-        
-        # Determine version made by / needed
-        if compress_type == self.ZSTD:
-            version_made_by = 63  # 6.3 for zstd (Windows)
-            version_needed = 63
-        elif compress_type == self.DEFLATED:
-            version_made_by = 20
-            version_needed = 20
-        else:
-            version_made_by = 20
-            version_needed = 20
-        
-        local_offset = self._file.tell()
-
-        # ── ZIP64 support ──
-        # When file size or file offset exceeds uint32 range, we must use
-        # ZIP64 extra fields (tag 0x0001) in both local file header and
-        # central directory entry.
-        # ZIP64 extra field values MUST appear in fixed order:
-        #   1. original size (uncompressed)
-        #   2. compressed size
-        #   3. disk start number (always 0 for us, not needed)
-        #   4. relative offset of local header
-        need_zip64 = (
-            uncompressed_size >= 0xFFFFFFFF
-            or compressed_size >= 0xFFFFFFFF
-            or local_offset >= 0xFFFFFFFF
+def _get_zstd():
+    """Return the zstandard module, or raise ImportError with a helpful message."""
+    global _zstd_module
+    if _zstd_module is not None:
+        return _zstd_module
+    try:
+        import zstandard
+        _zstd_module = zstandard
+        return zstandard
+    except ImportError:
+        raise ImportError(
+            "zstandard library is required to extract ZIP files with Zstd "
+            "compression (Method 93). Install it with:  pip install zstandard"
         )
-        if need_zip64:
-            version_needed = max(version_needed, 45)  # ZIP64 requires 4.5
 
-        # Build ZIP64 extra field data (tag 0x0001)
-        # Values must appear in strict order; only include those that overflow.
-        zip64_extra = bytearray()
-        _has_uncomp = uncompressed_size >= 0xFFFFFFFF
-        _has_comp = compressed_size >= 0xFFFFFFFF
-        _has_offset = local_offset >= 0xFFFFFFFF
-        if _has_uncomp:
-            zip64_extra.extend(struct.pack("<Q", uncompressed_size))
-        if _has_comp:
-            zip64_extra.extend(struct.pack("<Q", compressed_size))
-        # disk start number is always 0; skip unless it overflows (impossible)
-        if _has_offset:
-            zip64_extra.extend(struct.pack("<Q", local_offset))
-        zip64_extra_header = struct.pack("<HH", 0x0001, len(zip64_extra))
+def has_zstd() -> bool:
+    """Check if the zstandard library is available."""
+    global _zstd_module
+    if _zstd_module is not None:
+        return True
+    try:
+        import zstandard
+        _zstd_module = zstandard
+        return True
+    except ImportError:
+        return False
 
-        # Local File Header
-        self._file.write(struct.pack("<I", self.SIG_LOCAL))
-        self._file.write(struct.pack("<H", version_needed))  # version needed
-        self._file.write(struct.pack("<H", utf_flag))  # flags
-        self._file.write(struct.pack("<H", compress_type))  # compression
-        self._file.write(struct.pack("<H", dos_time))  # last mod time
-        self._file.write(struct.pack("<H", dos_date))  # last mod date
-        self._file.write(struct.pack("<I", crc32))  # crc-32
 
-        # Write size fields (use 0xFFFFFFFF sentinel when ZIP64 needed)
-        # ZIP spec: compressed_size comes BEFORE uncompressed_size
-        if compressed_size >= 0xFFFFFFFF:
-            self._file.write(struct.pack("<I", 0xFFFFFFFF))
-        else:
-            self._file.write(struct.pack("<I", compressed_size))
+# ---------------------------------------------------------------------------
+# Internal: read raw compressed data from a ZIP file
+# ---------------------------------------------------------------------------
 
-        if uncompressed_size >= 0xFFFFFFFF:
-            self._file.write(struct.pack("<I", 0xFFFFFFFF))
-        else:
-            self._file.write(struct.pack("<I", uncompressed_size))
+def _read_raw_compressed(zip_path: str, info: zipfile.ZipInfo) -> bytes:
+    """Read the *raw compressed* bytes for a ZIP entry without decompressing.
 
-        # Build extra field only when ZIP64 data is actually needed
-        if zip64_extra:
-            extra_data = zip64_extra_header + bytes(zip64_extra)
-        else:
-            extra_data = b""
+    This bypasses Python's ``zipfile`` module entirely (which does not support
+    method 93 on all Python versions), so we can feed the data to our own
+    Zstd decompressor.
 
-        self._file.write(struct.pack("<H", len(arcname_bytes)))  # filename length
-        self._file.write(struct.pack("<H", len(extra_data)))  # extra field length
-        self._file.write(arcname_bytes)  # filename
-        self._file.write(extra_data)
+    Uses ZipInfo's compress_size (from central directory) which is always
+    correct, even for ZIP64 archives.
+    """
+    header_offset = info.header_offset
 
-        # Write compressed data
-        self._file.write(compressed_data)
+    with open(zip_path, "rb") as f:
+        f.seek(header_offset)
 
-        # Central Directory Entry
-        attr = 0x20  # Archive attribute (Unix) | readable
-        external_attr = 0x20 << 16
+        # -- Local file header (minimum 30 bytes) --
+        header = f.read(30)
+        (sig, _, _, _, _, _, _, _, _,
+         name_len, extra_len) = struct.unpack('<IHHHHHIIIHH', header)
 
-        self._central_dir.write(struct.pack("<I", self.SIG_CENTRAL))
-        self._central_dir.write(struct.pack("<H", 45))  # version made by
-        self._central_dir.write(struct.pack("<H", version_needed))  # version needed
-        self._central_dir.write(struct.pack("<H", utf_flag))  # flags
-        self._central_dir.write(struct.pack("<H", compress_type))  # compression
-        self._central_dir.write(struct.pack("<H", dos_time))
-        self._central_dir.write(struct.pack("<H", dos_date))
-        self._central_dir.write(struct.pack("<I", crc32))
+        # Validate signature
+        if sig != 0x04034B50:
+            raise zipfile.BadZipFile(
+                f"Invalid local file header for '{info.filename}'"
+            )
 
-        # Central directory size fields (use 0xFFFFFFFF sentinel when ZIP64 needed)
-        if compressed_size >= 0xFFFFFFFF:
-            self._central_dir.write(struct.pack("<I", 0xFFFFFFFF))
-        else:
-            self._central_dir.write(struct.pack("<I", compressed_size))
+        # Use ZipInfo's compress_size (from central directory) which handles
+        # ZIP64 correctly. ZipInfo.file_size = uncompressed size.
+        compress_size = info.compress_size
 
-        if uncompressed_size >= 0xFFFFFFFF:
-            self._central_dir.write(struct.pack("<I", 0xFFFFFFFF))
-        else:
-            self._central_dir.write(struct.pack("<I", uncompressed_size))
+        # Skip filename and extra field to reach compressed data
+        data_offset = header_offset + 30 + name_len + extra_len
+        f.seek(data_offset)
+        raw_data = f.read(compress_size)
 
-        self._central_dir.write(struct.pack("<H", len(arcname_bytes)))
-        self._central_dir.write(struct.pack("<H", len(extra_data)))  # extra field
-        self._central_dir.write(struct.pack("<H", 0))  # file comment
-        self._central_dir.write(struct.pack("<H", 0))  # disk number start
-        self._central_dir.write(struct.pack("<H", 0))  # internal file attributes
-        self._central_dir.write(struct.pack("<I", attr))  # external file attributes
+        return raw_data
 
-        # Central directory local header offset (use 0xFFFFFFFF sentinel when ZIP64 needed)
-        if local_offset >= 0xFFFFFFFF:
-            self._central_dir.write(struct.pack("<I", 0xFFFFFFFF))
-        else:
-            self._central_dir.write(struct.pack("<I", local_offset))
 
-        self._central_dir.write(arcname_bytes)
-        self._central_dir.write(extra_data)
+# ---------------------------------------------------------------------------
+# Public helpers
+# ---------------------------------------------------------------------------
 
-        self._entries += 1
+def _decompress_zstd_entry(zip_path: str, info: zipfile.ZipInfo) -> bytes:
+    """Decompress a Zstd-compressed (method 93) ZIP entry.
 
-    @staticmethod
-    def _crc32(data: bytes) -> int:
-        """Calculate CRC32."""
-        import zlib
-        return zlib.crc32(data) & 0xFFFFFFFF
+    Reads raw compressed bytes from the ZIP file and decompresses with the
+    ``zstandard`` package.
+
+    Uses ``max_output_size`` so that frames without an embedded content size
+    (e.g. those produced by streaming compressors) can still be decoded in a
+    single call; the value is derived from the ZIP central directory's
+    ``file_size`` (which is correct even for ZIP64 archives).
+    """
+    import io
+
+    zstandard = _get_zstd()
+    raw_compressed = _read_raw_compressed(zip_path, info)
+    dctx = zstandard.ZstdDecompressor()
+    # file_size is the uncompressed size from the central directory. Give a
+    # generous headroom in case of slightly off metadata; for streaming
+    # frames without content size this bound is required by zstandard.
+    expected = info.file_size if info.file_size and info.file_size > 0 else len(raw_compressed) * 8
+    try:
+        return dctx.decompress(raw_compressed, max_output_size=expected + 1024)
+    except zstandard.ZstdError:
+        # Fallback: stream-decompress without a size bound.
+        with dctx.stream_reader(io.BytesIO(raw_compressed)) as reader:
+            return reader.read()
+
+
+def decompress_entry(zip_path: Optional[str], entry: zipfile.ZipInfo,
+                     stream=None) -> bytes:
+    """Decompress a single ZIP entry, handling Zstd (method 93) automatically.
+
+    Parameters
+    ----------
+    zip_path : str or None
+        Path to the ZIP file on disk.  Required when *entry* uses Zstd
+        compression (method 93).
+    entry : zipfile.ZipInfo
+        Metadata for the ZIP entry.
+    stream : BinaryIO, optional
+        Already-opened stream from ``zf.open(info)``.  Used only for
+        non-Zstd entries.
+
+    Returns
+    -------
+    bytes
+        The fully decompressed data.
+
+    Raises
+    ------
+    ImportError
+        When the entry uses Zstd compression but the *zstd* package is not
+        installed.
+    """
+    if entry.compress_type == 93:
+        # Zstd-compressed entry – read raw bytes and decompress manually
+        # because Python's zipfile may not support method 93.
+        if zip_path is None:
+            raise RuntimeError(
+                "zip_path is required for Zstd-compressed entries"
+            )
+        return _decompress_zstd_entry(zip_path, entry)
+    else:
+        # Standard method (stored / deflate / etc.) – use zipfile normally
+        if stream is not None:
+            return stream.read()
+        # Fallback: should not happen in normal usage
+        raise RuntimeError(
+            "stream is required for non-Zstd entries"
+        )
+
+
+def extract_zip(zip_path: str, target_dir: str, long_path_callback=None):
+    """Extract an entire ZIP archive to *target_dir*, supporting Zstd entries.
+
+    Parameters
+    ----------
+    zip_path : str
+        Path to the ``.zip`` file.
+    target_dir : str
+        Destination directory (will be created if it does not exist).
+    long_path_callback : callable, optional
+        If provided, every path (directory and file) is passed through this
+        callback *before* use.  This allows Windows long-path prefixes
+        (``\\\\?\\...``) to be applied.  The callback should accept a single
+        ``str`` and return a ``str``.
+
+    Raises
+    ------
+    zipfile.BadZipFile
+        When the file is not a valid ZIP archive.
+    ImportError
+        When a Zstd-compressed entry is encountered but the *zstd* package
+        is not available.
+    """
+    if long_path_callback is None:
+        long_path_callback = lambda p: p
+
+    os.makedirs(target_dir, exist_ok=True)
+
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        for info in zf.infolist():
+            target = os.path.join(target_dir, info.filename)
+            target = long_path_callback(target)
+
+            # Directory entry
+            if info.filename.endswith("/"):
+                os.makedirs(target, exist_ok=True)
+                continue
+
+            # Ensure parent directory exists
+            dir_path = os.path.dirname(target)
+            if not os.path.exists(dir_path):
+                os.makedirs(dir_path, exist_ok=True)
+
+            # Decompress and write
+            if info.compress_type == 93:
+                # Zstd: read raw + decompress manually (bypass zipfile)
+                data = _decompress_zstd_entry(zip_path, info)
+            else:
+                # Standard: use zipfile.open() safely
+                with zf.open(info) as src:
+                    data = src.read()
+
+            with open(target, "wb") as dst:
+                dst.write(data)
+
+
+def read_zip_string(zip_path: str, zip_handle: zipfile.ZipFile, name: str) -> bytes:
+    """Read a file inside a ZIP as bytes, with Zstd support.
+
+    Parameters
+    ----------
+    zip_path : str
+        Path to the ZIP file on disk (required for Zstd entries).
+    zip_handle : zipfile.ZipFile
+        An already opened ZipFile (mode ``'r'``).
+    name : str
+        Archive member name.
+
+    Returns
+    -------
+    bytes
+    """
+    info = zip_handle.getinfo(name)
+
+    if info.compress_type == 93:
+        # Zstd: read raw + decompress manually
+        return _decompress_zstd_entry(zip_path, info)
+    else:
+        # Standard: use zipfile normally
+        with zip_handle.open(info) as stream:
+            return stream.read()
+
+
+def is_zip(path: str) -> bool:
+    """Return *True* when the file at *path* has a valid ZIP signature."""
+    try:
+        with open(path, "rb") as f:
+            return f.read(4) == b"PK\x03\x04"
+    except OSError:
+        return False
+
+
+# ---------------------------------------------------------------------------
+# Zstd ZIP creation — pure binary (no zipfile module for writing)
+# ---------------------------------------------------------------------------
+# Python's zipfile.writestr() raises "That compression method is not supported"
+# for compress_type=93 on Python < 3.14.  Even writing as STORED then patching
+# is unreliable because zipfile may re-compress the data.
+#
+# Solution: write the entire ZIP file manually (local headers + central dir + EOCD).
+
+import time as _time
+import zlib as _zlib
+
+
+def _zip_mod_date(year: int, month: int, day: int) -> int:
+    """Encode date for ZIP: ((year-1980)<<9) | (month<<5) | day."""
+    return ((year - 1980) << 9) | (month << 5) | day
+
+
+def _zip_mod_time(hour: int, minute: int, second: int) -> int:
+    """Encode time for ZIP: (hour<<11) | (minute<<5) | (second//2)."""
+    return (hour << 11) | (minute << 5) | (second // 2)
+
+
+def _build_zip64_lfh_extra(uncomp_size: int, comp_size: int) -> bytes:
+    """Build ZIP64 extra field (tag 0x0001) for a *local file header*.
+
+    Per APPNOTE 4.5.3 the ZIP64 extended information field in the local
+    header may contain, in this fixed order, only the fields that
+    overflow 32 bits:
+
+        1. Original Uncompressed Size  (uint64, optional)
+        2. Compressed Size              (uint64, optional)
+
+    The relative offset of the local header and disk start number are
+    *not* permitted here (they belong to central-directory entries only).
+    """
+    payload = bytearray()
+    if uncomp_size >= 0xFFFFFFFF:
+        payload.extend(struct.pack('<Q', uncomp_size))
+    if comp_size >= 0xFFFFFFFF:
+        payload.extend(struct.pack('<Q', comp_size))
+    if not payload:
+        return b''
+    return struct.pack('<HH', 0x0001, len(payload)) + bytes(payload)
+
+
+def _build_zip64_cd_extra(uncomp_size: int, comp_size: int,
+                          header_offset: int) -> bytes:
+    """Build ZIP64 extra field (tag 0x0001) for a *central directory entry*.
+
+    Per APPNOTE 4.5.3 the ZIP64 extended information field in a central
+    directory record may contain, in this fixed order, only the fields
+    that overflow 32 bits:
+
+        1. Original Uncompressed Size  (uint64, optional)
+        2. Compressed Size             (uint64, optional)
+        3. Relative Offset of Local Header (uint64, optional)
+        4. Disk Start Number           (uint32, optional; always 0 here)
+
+    Disk start number never overflows for single-disk archives, so it is
+    omitted.
+    """
+    payload = bytearray()
+    if uncomp_size >= 0xFFFFFFFF:
+        payload.extend(struct.pack('<Q', uncomp_size))
+    if comp_size >= 0xFFFFFFFF:
+        payload.extend(struct.pack('<Q', comp_size))
+    if header_offset >= 0xFFFFFFFF:
+        payload.extend(struct.pack('<Q', header_offset))
+    if not payload:
+        return b''
+    return struct.pack('<HH', 0x0001, len(payload)) + bytes(payload)
+
+
+# Size of the streaming read/compress chunk (1 MiB). Keeps peak memory at a
+# single chunk buffer regardless of file or archive size.
+_ZIP_STREAM_CHUNK = 1 << 20
+
+# Offsets (from start of the fixed 30-byte local file header) of the fields
+# the streaming writer patches after the compressed payload is known:
+#   sig(4) ver(2) flags(2) method(2) time(2) date(2) crc(4) csize(4) usize(4)
+#      0      4       6        8       10     12     14     18      22
+_LFH_CRC_OFFSET = 14
+_LFH_CSIZE_OFFSET = 18
+_LFH_USIZE_OFFSET = 22
+
+
+def _write_local_header(f, filename: bytes, crc: int, comp_size: int,
+                        uncomp_size: int, comp_type: int, mtime: tuple,
+                        need_zip64: bool = False):
+    """Write a local file header (30 bytes) + filename + extra field.
+
+    The compressed payload itself is **not** written here; the caller writes
+    it to *f* immediately afterwards.  This signature takes already-computed
+    ``crc`` / ``comp_size`` / ``uncomp_size`` so it works for both the buffered
+    and the streaming code paths.
+
+    need_zip64: when True, overflow 32-bit fields are stored as the
+        0xFFFFFFFF sentinel and a ZIP64 extra field (tag 0x0001) is
+        appended carrying the real 64-bit sizes. Otherwise everything
+        is written with plain 32-bit fields.
+    """
+    if len(mtime) >= 6:
+        mod_date = _zip_mod_date(mtime[0], mtime[1], mtime[2])
+        mod_time = _zip_mod_time(mtime[3], mtime[4], mtime[5])
+    else:
+        mod_date, mod_time = 0, 0
+
+    if need_zip64:
+        comp_field = 0xFFFFFFFF if comp_size >= 0xFFFFFFFF else comp_size
+        uncomp_field = 0xFFFFFFFF if uncomp_size >= 0xFFFFFFFF else uncomp_size
+        extra = _build_zip64_lfh_extra(uncomp_size, comp_size)
+        version_needed = 45  # 4.5 required for ZIP64
+    else:
+        comp_field = comp_size
+        uncomp_field = uncomp_size
+        extra = b''
+        version_needed = 20  # 2.0
+
+    # Local file header: 30 bytes fixed
+    f.write(struct.pack('<IHHHHHIIIHH',
+        0x04034B50,          # signature
+        version_needed,      # version needed
+        0,                   # flags
+        comp_type,           # compression method
+        mod_time,            # last mod time
+        mod_date,            # last mod date
+        crc & 0xFFFFFFFF,    # crc-32
+        comp_field,          # compressed size (or sentinel)
+        uncomp_field,        # uncompressed size (or sentinel)
+        len(filename),       # filename length
+        len(extra),          # extra field length
+    ))
+    f.write(filename)
+    f.write(extra)
+
+
+def _write_local_header_placeholder(f, filename: bytes, comp_type: int, mtime: tuple,
+                                    uncomp_size: int, need_zip64: bool):
+    """Write a local file header with zeroed crc/size fields for streaming.
+
+    Returns ``(header_pos, comp_field_pos, comp_extra_pos)``:
+      * ``header_pos``      – absolute offset of the 30-byte header start
+      * ``comp_field_pos``  – absolute offset where the 32-bit compressed-size
+                               field (or its 0xFFFFFFFF sentinel) lives
+      * ``comp_extra_pos``  – absolute offset of the compressed-size entry
+                               inside the ZIP64 extra field, or ``None`` when
+                               no ZIP64 extra field reserves a slot for it
+    """
+    if len(mtime) >= 6:
+        mod_date = _zip_mod_date(mtime[0], mtime[1], mtime[2])
+        mod_time = _zip_mod_time(mtime[3], mtime[4], mtime[5])
+    else:
+        mod_date, mod_time = 0, 0
+
+    header_pos = f.tell()
+    comp_extra_pos = None
+
+    if need_zip64:
+        uncomp_field = 0xFFFFFFFF if uncomp_size >= 0xFFFFFFFF else uncomp_size
+        comp_field = 0xFFFFFFFF  # compressed size unknown -> sentinel
+        version_needed = 45
+        # Build extra field up-front; reserve a uint64 slot for the compressed
+        # size so the total header length is fixed and we can patch it later.
+        payload = bytearray()
+        if uncomp_size >= 0xFFFFFFFF:
+            payload.extend(struct.pack('<Q', uncomp_size))
+        comp_extra_pos = header_pos + 30 + len(filename) + 4 + len(payload)
+        payload.extend(struct.pack('<Q', 0))  # compressed size placeholder
+        extra = struct.pack('<HH', 0x0001, len(payload)) + bytes(payload)
+    else:
+        uncomp_field = uncomp_size
+        comp_field = 0  # patched later
+        extra = b''
+        version_needed = 20
+
+    f.write(struct.pack('<IHHHHHIIIHH',
+        0x04034B50,
+        version_needed,
+        0,
+        comp_type,
+        mod_time,
+        mod_date,
+        0,                   # crc placeholder
+        comp_field,
+        uncomp_field,
+        len(filename),
+        len(extra),
+    ))
+    f.write(filename)
+    f.write(extra)
+
+    comp_field_pos = header_pos + _LFH_CSIZE_OFFSET
+    return header_pos, comp_field_pos, comp_extra_pos
+
+
+def _backfill_local_header(f, header_pos: int, crc: int,
+                           comp_size: int, uncomp_size: int,
+                           need_zip64: bool, comp_field_pos: int,
+                           comp_extra_pos):
+    """Patch the real crc / compressed size into a placeholder local header.
+
+    ``comp_extra_pos`` is the value returned by
+    :func:`_write_local_header_placeholder` (``None`` when no ZIP64 extra
+    slot was reserved for the compressed size).
+    """
+    # crc-32 (always in the fixed header)
+    f.seek(header_pos + _LFH_CRC_OFFSET)
+    f.write(struct.pack('<I', crc & 0xFFFFFFFF))
+
+    if need_zip64:
+        # 32-bit csize field holds the sentinel; the real value lives in the
+        # extra field.  Sentinel is already in place, only patch the extra.
+        if comp_extra_pos is not None:
+            f.seek(comp_extra_pos)
+            f.write(struct.pack('<Q', comp_size))
+        # Also ensure the 32-bit usize sentinel is correct (already set at
+        # placeholder time; nothing to do when uncomp_size < 4 GiB).
+    else:
+        # Plain 32-bit fields: patch csize (usize already correct).
+        f.seek(comp_field_pos)
+        f.write(struct.pack('<I', comp_size))
+
+    f.seek(0, os.SEEK_END)
+
+
+def _write_cd_entry(f, filename: bytes, crc: int, comp_size: int,
+                    uncomp_size: int, comp_type: int, mtime: tuple,
+                    header_offset: int, need_zip64: bool = False):
+    """Write a central directory record (46 bytes fixed + filename + extra + comment).
+
+    mtime: (year, month, day, hour, minute, second) from time.localtime()[:6]
+    need_zip64: when True, overflow 32-bit fields are stored as the
+        0xFFFFFFFF sentinel and a ZIP64 extra field (tag 0x0001) is
+        appended carrying the real 64-bit sizes and local header offset.
+        Otherwise everything is written with plain 32-bit fields.
+    """
+    if len(mtime) >= 6:
+        mod_date = _zip_mod_date(mtime[0], mtime[1], mtime[2])
+        mod_time = _zip_mod_time(mtime[3], mtime[4], mtime[5])
+    else:
+        mod_date, mod_time = 0, 0
+
+    if need_zip64:
+        # Sentinel values trigger the reader to consult the ZIP64 extra field.
+        comp_field = 0xFFFFFFFF if comp_size >= 0xFFFFFFFF else comp_size
+        uncomp_field = 0xFFFFFFFF if uncomp_size >= 0xFFFFFFFF else uncomp_size
+        offset_field = 0xFFFFFFFF if header_offset >= 0xFFFFFFFF else header_offset
+        extra = _build_zip64_cd_extra(uncomp_size, comp_size, header_offset)
+        version_needed = 45  # 4.5 required for ZIP64
+    else:
+        comp_field = comp_size
+        uncomp_field = uncomp_size
+        offset_field = header_offset
+        extra = b''
+        version_needed = 20  # 2.0
+
+    # Central directory record: 46 bytes fixed
+    f.write(struct.pack('<IHHHHHHIIIHHHHHII',
+        0x02014B50,          # signature
+        45,                  # version made by (4.5)
+        version_needed,      # version needed
+        0,                   # flags
+        comp_type,           # compression method
+        mod_time,            # last mod time
+        mod_date,            # last mod date
+        crc & 0xFFFFFFFF,    # crc-32
+        comp_field,          # compressed size (or sentinel)
+        uncomp_field,        # uncompressed size (or sentinel)
+        len(filename),       # filename length
+        len(extra),          # extra field length
+        0,                   # file comment length
+        0,                   # disk number start
+        0,                   # internal file attributes
+        0,                   # external file attributes
+        offset_field,        # relative offset of local header (or sentinel)
+    ))
+    f.write(filename)
+    f.write(extra)
+
+
+def _write_zip64_end(f, entries: int, central_offset: int, central_size: int):
+    """Write the ZIP64 End Of Central Directory record + locator.
+
+    MUST be emitted immediately *before* the standard End Of Central
+    Directory record.  Corrects the two fatal bugs of the reference
+    implementation:
+
+    * ZIP64 EOCD **record** signature is 0x06064B50 (PK\\x06\\x06).
+    * ZIP64 EOCD **locator** signature is 0x07064B50 (PK\\x06\\x07).
+    * The locator's "offset of ZIP64 EOCD record" field must point at the
+      record's start, not at the locator field itself.
+    """
+    # Record the start of the ZIP64 EOCD record *before* writing it so the
+    # locator can reference it correctly.
+    zip64_eocd_offset = f.tell()
+
+    # ---- ZIP64 End Of Central Directory record (sig 0x06064B50) ----
+    f.write(struct.pack('<I', 0x06064B50))           # signature
+    f.write(struct.pack('<Q', 44))                   # size of fixed fields after this (44)
+    f.write(struct.pack('<H', 45))                   # version made by (4.5)
+    f.write(struct.pack('<H', 45))                   # version needed to extract (4.5)
+    f.write(struct.pack('<I', 0))                    # number of this disk
+    f.write(struct.pack('<I', 0))                    # disk with start of central directory
+    f.write(struct.pack('<Q', entries))              # entries on this disk
+    f.write(struct.pack('<Q', entries))              # total entries
+    f.write(struct.pack('<Q', central_size))         # size of central directory
+    f.write(struct.pack('<Q', central_offset))       # offset of central directory
+    # (no extensible data sector)
+
+    # ---- ZIP64 End Of Central Directory locator (sig 0x07064B50) ----
+    f.write(struct.pack('<I', 0x07064B50))           # signature
+    f.write(struct.pack('<I', 0))                    # disk with ZIP64 EOCD record
+    f.write(struct.pack('<Q', zip64_eocd_offset))    # offset of ZIP64 EOCD record
+    f.write(struct.pack('<I', 1))                    # total number of disks
+
+
+def create_zstd_zip(
+    output_path: str,
+    file_list: list,
+    progress_callback=None,
+    compress_level: int = 3,
+) -> str:
+    """Create a Zstd-compressed ZIP archive (Method 93) by **streaming**.
+
+    Bypasses Python's zipfile module entirely to avoid
+    "That compression method is not supported" on Python < 3.14.
+
+    Each source file is compressed in fixed-size chunks through a zstd
+    ``compressobj`` and written to disk immediately; only a small amount of
+    per-entry metadata (offset / sizes / CRC) is kept in memory for the
+    central directory.  Peak memory is therefore a single chunk buffer
+    (~1 MiB), independent of file or archive size.
+
+    Supports ZIP64: when any single file's compressed/uncompressed size or
+    local-header offset exceeds the 32-bit range, a ZIP64 extra field
+    (tag 0x0001) is written for that entry; and when the total number of
+    entries, the central-directory size, or its start offset exceed the
+    32-bit range, a ZIP64 End Of Central Directory record + locator are
+    emitted before the standard EOCD record.
+
+    The reader side (Python ``zipfile``) transparently understands ZIP64,
+    so archives produced here are readable by ``zipfile.ZipFile`` and any
+    ZIP64-aware tool (7-Zip, etc.).
+    """
+    zstandard = _get_zstd()
+    total = len(file_list)
+
+    # Per-entry metadata for the central directory.  We store *only* scalar
+    # fields here – never the file data itself.
+    # (filename_bytes, crc, comp_size, uncomp_size, mtime, header_offset, need_zip64)
+    cd_entries = []
+
+    with open(output_path, "wb") as f:
+        for idx, (src_path, arcname) in enumerate(file_list, 1):
+            file_stat = os.stat(src_path)
+            uncomp_size = file_stat.st_size
+            mtime = _time.localtime(file_stat.st_mtime)[:6]
+            filename_bytes = arcname.encode('utf-8')
+
+            header_offset = f.tell()
+
+            # Per-entry ZIP64 trigger: uncompressed size or local-header
+            # offset overflow.  The compressed size is, by the nature of
+            # compression, <= uncompressed size, so a non-overflowing
+            # uncomp_size guarantees comp_size cannot overflow either; when
+            # uncomp_size overflows we reserve a ZIP64 extra slot regardless.
+            need_zip64_entry = (
+                uncomp_size >= 0xFFFFFFFF
+                or header_offset >= 0xFFFFFFFF
+            )
+
+            # Write the local-file-header placeholder (sizes/CRC zeroed),
+            # then stream the compressed payload after it.
+            header_pos, comp_field_pos, comp_extra_pos = \
+                _write_local_header_placeholder(
+                    f, filename_bytes, 93, mtime, uncomp_size,
+                    need_zip64=need_zip64_entry,
+                )
+
+            # Stream-compress the source file: read chunk -> update CRC of
+            # the *uncompressed* data -> feed to compressor -> write
+            # compressed output to disk immediately.  Memory use is bounded
+            # by the chunk size.
+            cctx = zstandard.ZstdCompressor(level=compress_level)
+            cobj = cctx.compressobj()
+            crc = 0
+            comp_size = 0
+            with open(src_path, "rb") as src:
+                while True:
+                    chunk = src.read(_ZIP_STREAM_CHUNK)
+                    if not chunk:
+                        break
+                    crc = _zlib.crc32(chunk, crc) & 0xFFFFFFFF
+                    out = cobj.compress(chunk)
+                    if out:
+                        f.write(out)
+                        comp_size += len(out)
+                tail = cobj.flush()
+                if tail:
+                    f.write(tail)
+                    comp_size += len(tail)
+            crc &= 0xFFFFFFFF
+
+            # If the streamed compressed size unexpectedly overflowed 4 GiB
+            # while we predicted no ZIP64, the local header has no room for
+            # the ZIP64 extra field.  Compression cannot expand data beyond
+            # ~0.1% worst case for already-incompressible input, so for a
+            # sub-4 GiB source this is impossible in practice; guard anyway.
+            if comp_size >= 0xFFFFFFFF and not need_zip64_entry:
+                raise RuntimeError(
+                    f"compressed size for '{arcname}' exceeded 4 GiB but the "
+                    "local header was written without a ZIP64 extra field"
+                )
+
+            # Backfill the real crc / compressed size into the placeholder.
+            _backfill_local_header(
+                f, header_pos, crc, comp_size, uncomp_size,
+                need_zip64=need_zip64_entry,
+                comp_field_pos=comp_field_pos,
+                comp_extra_pos=comp_extra_pos,
+            )
+
+            cd_entries.append((filename_bytes, crc, comp_size, uncomp_size,
+                               mtime, header_offset, need_zip64_entry))
+
+            if progress_callback is not None:
+                progress_callback(idx, total, arcname)
+
+        # ---- Write central directory (metadata only, no file data) ----
+        cd_start = f.tell()
+        cd_size = 0
+        for (filename_bytes, crc, comp_size, uncomp_size, mtime,
+             header_offset, need_zip64_entry) in cd_entries:
+            before = f.tell()
+            _write_cd_entry(f, filename_bytes, crc, comp_size, uncomp_size, 93,
+                            mtime, header_offset, need_zip64=need_zip64_entry)
+            cd_size += f.tell() - before
+
+        # ---- Archive-level ZIP64 trigger ----
+        need_zip64_archive = (
+            len(cd_entries) >= 0xFFFF
+            or cd_size >= 0xFFFFFFFF
+            or cd_start >= 0xFFFFFFFF
+        )
+        if need_zip64_archive:
+            _write_zip64_end(f, len(cd_entries), cd_start, cd_size)
+
+        # ---- Standard End Of Central Directory ----
+        # In the ZIP64 case the count/size/offset fields are clamped to the
+        # 0xFFFF / 0xFFFFFFFF sentinels so a ZIP64-aware reader is directed
+        # to the ZIP64 EOCD record written above.
+        f.write(struct.pack('<IHHHHIIH',
+            0x06054B50,                       # signature
+            0,                                # number of this disk
+            0,                                # disk where CD starts
+            min(len(cd_entries), 0xFFFF),     # number of CD records on this disk
+            min(len(cd_entries), 0xFFFF),     # total number of CD records
+            min(cd_size, 0xFFFFFFFF),         # size of central directory
+            min(cd_start, 0xFFFFFFFF),        # offset of start of central directory
+            0,                                # .zip file comment length
+        ))
+
+    return output_path
 
 
 def create_zip(
-    output_zip: str,
-    file_entries: Iterable[Tuple[str, str]],
-    compress_policy: Optional[Callable[[str], Tuple[int, int]]] = None,
-    config: Optional[ZipConfig] = None,
-    progress_callback: Optional[Callable[[int, int], None]] = None,
-) -> None:
+    output_path: str,
+    file_list: list,
+    progress_callback=None,
+    use_zstd: bool = True,
+    zstd_level: int = 3,
+) -> str:
+    """Create a ZIP archive, preferring Zstd compression when available.
+
+    Parameters
+    ----------
+    output_path : str
+        Path for the output ``.zip`` file.
+    file_list : list of tuple
+        Each element is ``(src_path, arcname)``.
+    progress_callback : callable, optional
+        Called as ``callback(current, total, message)``.
+    use_zstd : bool
+        If True and zstd is available, use Zstd (Method 93).
+        Otherwise fall back to ZIP_DEFLATED.
+    zstd_level : int
+        Zstd compression level when Zstd is used.
+
+    Returns
+    -------
+    str
+        The output path on success.
     """
-    Create a ZIP archive with zstd (Method 93) compression support.
-
-    Parameters:
-        output_zip:
-            Path to output .zip file.
-
-        file_entries:
-            Iterable of (src_path, arcname).
-
-        compress_policy(arcname):
-            Optional; if not provided, uses default policy:
-            - .dds, .bin: STORED
-            - others: zstd level 3
-            Returns (compress_type, compresslevel) where compress_type is:
-            - 0 = STORED
-            - 8 = DEFLATE  
-            - 93 = zstd
-
-        config:
-            Optional ZipConfig. If provided, its compression settings are used
-            as defaults when compress_policy is not specified.
-
-        progress_callback(current, total):
-            Optional; called with (index, total) for each file processed.
-    """
-    if config is None:
-        config = ZipConfig()
-    
-    if compress_policy is None:
-        # Determine default method based on config
-        if config.compression == "deflate":
-            default_method = 8  # DEFLATE
-        elif config.compression == "stored":
-            default_method = 0  # STORED
-        else:
-            default_method = 93  # ZSTD
-        
-        def compress_policy(arcname: str) -> Tuple[int, int]:
-            low = (arcname or "").lower()
-            if low.endswith((".dds", ".bin")):
-                return 0, 0  # STORED (always)
-            return default_method, config.compression_level
-
-    entries = list(file_entries)
-    total = len(entries)
-
-    def report(current: int) -> None:
-        if progress_callback is not None and total > 0:
-            try:
-                p = int(current * 100 / total)
-                progress_callback(p, 100)
-            except Exception:
-                pass
-
     # Ensure output directory exists
-    out_dir = os.path.dirname(os.path.abspath(output_zip))
+    out_dir = os.path.dirname(os.path.abspath(output_path))
     if out_dir:
         os.makedirs(out_dir, exist_ok=True)
 
-    with _ZipWriter(
-        output_zip, 
-        compression=config.compression, 
-        level=config.compression_level
-    ) as zw:
-        for i, (src_path, arcname) in enumerate(entries):
-            ctype, level = compress_policy(arcname)
-            zw.write_file(src_path, arcname, compress_type=ctype, compress_level=level)
-            report(i + 1)
-
-    report(total)
-
-
-class ZipInfo:
-    """Minimal metadata for a single entry in a ZIP archive."""
-
-    __slots__ = (
-        "filename",
-        "compress_type",
-        "compress_size",
-        "file_size",
-        "header_offset",
-    )
-
-    def __init__(
-        self,
-        filename: str,
-        compress_type: int,
-        compress_size: int,
-        file_size: int,
-        header_offset: int,
-    ):
-        self.filename = filename
-        self.compress_type = compress_type
-        self.compress_size = compress_size
-        self.file_size = file_size
-        self.header_offset = header_offset
-
-
-class _ZipReader:
-    """
-    Low-level ZIP reader supporting Method 93 (zstd).
-
-    Parses the Central Directory to discover entries, then reads
-    individual local file headers + compressed data, decompressing
-    with the correct algorithm.
-    """
-
-    SIG_LOCAL = 0x04034b50
-    SIG_CENTRAL = 0x02014b50
-    SIG_END = 0x06054b50
-
-    STORED = 0
-    DEFLATED = 8
-    ZSTD = 93
-
-    def __init__(self, fp):
-        self._fp = fp
-        self._entries: dict[str, ZipInfo] = {}
-        self._namelist: List[str] = []
-        self._parse()
-
-    @staticmethod
-    def is_zip(path: str) -> bool:
-        try:
-            with open(path, "rb") as f:
-                return f.read(4) == b"PK\x03\x04"
-        except OSError:
-            return False
-
-    def namelist(self) -> List[str]:
-        return list(self._namelist)
-
-    def read(self, name: str) -> bytes:
-        name = name.replace("\\", "/")
-        info = self._entries.get(name)
-        if info is None:
-            raise KeyError(name)
-        return self._read_data(info)
-
-    def open(self, name: str, mode: str = "r") -> io.BytesIO:
-        return io.BytesIO(self.read(name))
-
-    def _parse(self):
-        fp = self._fp
-        fp.seek(0, 2)
-        end_pos = fp.tell()
-
-        cd_offset = 0
-        cd_size = 0
-        cd_entries_total = 0
-
-        for offset in range(end_pos - 22, -1, -1):
-            fp.seek(offset)
-            sig = struct.unpack("<I", fp.read(4))[0]
-            if sig == self.SIG_END:
-                # EOCD layout after sig(4): disk(2) + disk_cd(2) + entries_disk(2) + entries_total(2) + cd_size(4) + cd_offset(4) + comment_len(2)
-                fp.seek(offset + 8)  # skip sig + disk number + disk with CD
-                cd_entries_local, cd_entries_total = struct.unpack("<HH", fp.read(4))
-                cd_size = struct.unpack("<I", fp.read(4))[0]
-                cd_offset = struct.unpack("<I", fp.read(4))[0]
-
-                if cd_entries_total == 0xFFFF or cd_offset == 0xFFFFFFFF:
-                    fp.seek(offset - 20)
-                    locator_sig = struct.unpack("<I", fp.read(4))[0]
-                    if locator_sig == 0x06064b50:
-                        zip64_eocd_offset = struct.unpack("<Q", fp.read(8))[0]
-                        # ZIP64 EOCD: sig(4) + size(8) + ver(2) + ver(2) + disk(4) + disk(4) + entries(8) + entries(8) + cd_size(8) + cd_offset(8)
-                        fp.seek(zip64_eocd_offset + 40)
-                        cd_size = struct.unpack("<Q", fp.read(8))[0]
-                        cd_offset = struct.unpack("<Q", fp.read(8))[0]
-                break
-        else:
-            raise zipfile.BadZipFile("Not a zip file")
-
-        fp.seek(cd_offset)
-        for _ in range(cd_entries_total):
-            sig = struct.unpack("<I", fp.read(4))[0]
-            if sig != self.SIG_CENTRAL:
-                break
-            # Central dir entry (46 bytes fixed header):
-            # sig(4) + ver_made(2) + ver_needed(2) + flags(2) + comp(2)
-            # + time(2) + date(2) + crc(4) + comp_size(4) + uncomp_size(4)
-            # + fname_len(2) + extra_len(2) + comment_len(2)
-            # + disk(2) + int_attr(2) + ext_attr(4) + local_offset(4)
-            ver_made = struct.unpack("<H", fp.read(2))[0]
-            ver_needed = struct.unpack("<H", fp.read(2))[0]
-            flags = struct.unpack("<H", fp.read(2))[0]
-            compress_type = struct.unpack("<H", fp.read(2))[0]
-            dos_time = struct.unpack("<H", fp.read(2))[0]
-            dos_date = struct.unpack("<H", fp.read(2))[0]
-            crc32 = struct.unpack("<I", fp.read(4))[0]
-            comp_size = struct.unpack("<I", fp.read(4))[0]
-            uncomp_size = struct.unpack("<I", fp.read(4))[0]
-            fname_len = struct.unpack("<H", fp.read(2))[0]
-            extra_len = struct.unpack("<H", fp.read(2))[0]
-            comment_len = struct.unpack("<H", fp.read(2))[0]
-            disk_num = struct.unpack("<H", fp.read(2))[0]
-            int_attr = struct.unpack("<H", fp.read(2))[0]
-            ext_attr = struct.unpack("<I", fp.read(4))[0]
-            header_offset = struct.unpack("<I", fp.read(4))[0]
-            fname_bytes = fp.read(fname_len)
-            fp.seek(fp.tell() + extra_len + comment_len)
-
-            utf_flag = bool(flags & 0x0800)
-            filename = fname_bytes.decode("utf-8", errors="replace") if utf_flag else fname_bytes.decode("cp437", errors="replace")
-            filename = filename.replace("\\", "/")
-
-            info = ZipInfo(
-                filename=filename,
-                compress_type=compress_type,
-                compress_size=comp_size,
-                file_size=uncomp_size,
-                header_offset=header_offset,
-            )
-            self._entries[filename] = info
-            self._namelist.append(filename)
-
-    def _read_data(self, info: ZipInfo) -> bytes:
-        fp = self._fp
-        offset = info.header_offset
-        # Local header: sig(4) + ver(2) + flags(2) + comp(2) + time(2) + date(2) + crc(4) + comp_size(4) + uncomp_size(4) + fname_len(2) + extra_len(2)
-        fp.seek(offset + 26)
-        fname_len = struct.unpack("<H", fp.read(2))[0]
-        extra_len = struct.unpack("<H", fp.read(2))[0]
-        fp.seek(fp.tell() + fname_len + extra_len)
-
-        compressed_data = fp.read(info.compress_size)
-
-        if info.compress_type == self.STORED:
-            return compressed_data
-        elif info.compress_type == self.DEFLATED:
-            return zlib.decompress(compressed_data, -15)
-        elif info.compress_type == self.ZSTD:
-            dctx = zstd.ZstdDecompressor()
-            return dctx.decompress(compressed_data)
-        else:
-            raise zipfile.BadZipFile(
-                f"Unsupported compression method {info.compress_type}"
-            )
-
-
-class ZipReader:
-    """
-    Context manager for reading ZIP archives with zstd support.
-
-    Drop-in replacement for ``zipfile.ZipFile`` in read mode:
-
-    ```python
-    with ZipReader(path) as z:
-        names = set(z.namelist())
-        data = z.read("some_file.pac")
-    ```
-    """
-
-    def __init__(self, path: str):
-        self.path = path
-        self._fh = open(path, "rb")
-        self._reader: Optional[_ZipReader] = None
-
-    @staticmethod
-    def is_zip(path: str) -> bool:
-        """Return *True* when the file at *path* has a valid ZIP signature."""
-        try:
-            with open(path, "rb") as f:
-                return f.read(4) == b"PK\x03\x04"
-        except OSError:
-            return False
-
-    @property
-    def reader(self) -> _ZipReader:
-        if self._reader is None:
-            self._reader = _ZipReader(self._fh)
-        return self._reader
-
-    def namelist(self) -> List[str]:
-        return self.reader.namelist()
-
-    def read(self, name: str) -> bytes:
-        return self.reader.read(name)
-
-    def open(self, name: str, mode: str = "r") -> io.BytesIO:
-        return self.reader.open(name, mode)
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *args):
-        self._fh.close()
-
-    def __contains__(self, name: str) -> bool:
-        return name.replace("\\", "/") in self.reader._entries
+    if use_zstd and has_zstd():
+        return create_zstd_zip(
+            output_path, file_list,
+            progress_callback=progress_callback,
+            compress_level=zstd_level,
+        )
+    else:
+        # Fallback: standard DEFLATED
+        total = len(file_list)
+        with zipfile.ZipFile(output_path, "w", zipfile.ZIP_DEFLATED) as zf:
+            for idx, (src_path, arcname) in enumerate(file_list, 1):
+                zf.write(src_path, arcname)
+                if progress_callback is not None:
+                    progress_callback(idx, total, arcname)
+        return output_path

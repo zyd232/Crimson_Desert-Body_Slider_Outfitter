@@ -8,6 +8,7 @@ error_report/
 exported_outfit/
 original_body/
 original_outfit/
+outfit_config/
 plans/
 target_body/
 venv/
