@@ -1558,32 +1558,32 @@ QSlider::handle:horizontal:hover {{ background: {COLOR_ACCENT_HOT}; }}
 /* ScrollBar vertical */
 QScrollBar:vertical {{
     background: {COLOR_BG_INPUT};
-    width: 12px;
-    border-radius: 6px;
-    border: 1px solid {COLOR_BORDER};
+    width: 8px;
+    border-radius: 4px;
+    border: none;
 }}
 QScrollBar::handle:vertical {{
-    background: {COLOR_ACCENT};
-    border-radius: 5px;
+    background: {COLOR_BORDER_ACCENT};
+    border-radius: 4px;
     min-height: 20px;
 }}
-QScrollBar::handle:vertical:hover {{ background: {COLOR_ACCENT_HOT}; }}
+QScrollBar::handle:vertical:hover {{ background: {COLOR_ACCENT}; }}
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
 QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background: none; }}
 
 /* ScrollBar horizontal */
 QScrollBar:horizontal {{
     background: {COLOR_BG_INPUT};
-    height: 12px;
-    border-radius: 6px;
-    border: 1px solid {COLOR_BORDER};
+    height: 8px;
+    border-radius: 4px;
+    border: none;
 }}
 QScrollBar::handle:horizontal {{
-    background: {COLOR_ACCENT};
-    border-radius: 5px;
+    background: {COLOR_BORDER_ACCENT};
+    border-radius: 4px;
     min-width: 20px;
 }}
-QScrollBar::handle:horizontal:hover {{ background: {COLOR_ACCENT_HOT}; }}
+QScrollBar::handle:horizontal:hover {{ background: {COLOR_ACCENT}; }}
 QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {{ width: 0; }}
 QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {{ background: none; }}
 
@@ -1780,9 +1780,12 @@ QScrollArea#PackDialogScrollArea QScrollBar:vertical {{
     border: none;
 }}
 QScrollArea#PackDialogScrollArea QScrollBar::handle:vertical {{
-    background: {COLOR_ACCENT};
+    background: {COLOR_BORDER_ACCENT};
     border-radius: 4px;
     min-height: 16px;
+}}
+QScrollArea#PackDialogScrollArea QScrollBar::handle:vertical:hover {{
+    background: {COLOR_ACCENT};
 }}
 
 QPushButton#PackDialogExportButton {{
@@ -2001,14 +2004,21 @@ QScrollBar:vertical {{
     background: {COLOR_BG_INPUT};
     width: 8px;
     border-radius: 4px;
+    border: none;
 }}
 QScrollBar::handle:vertical {{
     background: {COLOR_BORDER_ACCENT};
     border-radius: 4px;
     min-height: 16px;
 }}
+QScrollBar::handle:vertical:hover {{
+    background: {COLOR_ACCENT};
+}}
 QScrollBar::add-line, QScrollBar::sub-line {{
     height: 0px;
+}}
+QScrollBar::add-page, QScrollBar::sub-page {{
+    background: none;
 }}
 """
 
@@ -2111,18 +2121,20 @@ CHAR_TAB_SCROLL_STYLE = f"""
 QScrollArea {{ background: transparent; border: none; }}
 QScrollArea QWidget {{ background: transparent; }}
 QScrollBar:horizontal {{
-    height: 6px;
+    height: 8px;
     background: {COLOR_BG_INPUT};
+    border: none;
+    border-radius: 4px;
     margin: 0px;
     spacing: 0px;
 }}
 QScrollBar::handle:horizontal {{
-    background: {COLOR_ACCENT};
-    border-radius: 3px;
+    background: {COLOR_BORDER_ACCENT};
+    border-radius: 4px;
     min-width: 16px;
 }}
 QScrollBar::handle:horizontal:hover {{
-    background: {COLOR_ACCENT_HOT};
+    background: {COLOR_ACCENT};
 }}
 QScrollBar::add-line:horizontal,
 QScrollBar::sub-line:horizontal {{
@@ -2314,9 +2326,18 @@ QScrollBar:vertical {{
     border: none;
 }}
 QScrollBar::handle:vertical {{
-    background: {COLOR_ACCENT};
+    background: {COLOR_BORDER_ACCENT};
     border-radius: 4px;
     min-height: 16px;
+}}
+QScrollBar::handle:vertical:hover {{
+    background: {COLOR_ACCENT};
+}}
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
+    height: 0px;
+}}
+QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{
+    background: none;
 }}
 """
 
