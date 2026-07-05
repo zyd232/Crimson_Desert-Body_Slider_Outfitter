@@ -11,8 +11,8 @@ JSON structure:
     "custom/<slider_id>": {
       "name": "...",
       "min": 0.0,
-      "max": 150.0,
-      "current_value": 100.0,
+      "max": 200.0,
+      "current_value": 0,
       "is_outfit_custom": true,
       "path": "exported_outfit/{char_id}/custom/.../file.obj",
       "slider_id": "<slider_id>"
@@ -144,7 +144,7 @@ class OutfitConfigManager:
         Save (or update) an outfit-custom slider's config.
 
         Forces ``is_outfit_custom=True`` and stores the morph-delta target ``path``.
-        ``max`` is fixed at 150.0.
+        ``max`` is fixed at 200.0.
 
         Returns the short_id used as the JSON key.
         """
@@ -152,8 +152,8 @@ class OutfitConfigManager:
         record: Dict[str, Any] = {
             "name": slider_info.get("name", slider_id),
             "min": float(slider_info.get("min", 0.0)),
-            "max": 150.0,
-            "current_value": float(slider_info.get("current_value", 100.0)),
+            "max": 200.0,
+            "current_value": float(slider_info.get("current_value", 0)),
             "is_outfit_custom": True,
             "path": slider_info.get("path", ""),
             "slider_id": slider_id,
