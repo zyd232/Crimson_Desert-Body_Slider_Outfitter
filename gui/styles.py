@@ -54,6 +54,9 @@ COLOR_COMPLETED = "#206040"
 COLOR_COMPLETED_BORDER = "#26a06a"
 COLOR_COMPLETED_TEXT = "#a8ffc8"
 
+# PF badge (green label for penetration-fix marker)
+COLOR_PF_BADGE = "#4ade80"
+
 # ==========================================
 # 3. 标题栏 / 窗口控制样式
 # ==========================================
@@ -521,6 +524,13 @@ SDF_ENABLED_BUTTON_STYLE = (
     f"color: {COLOR_TEXT_BRIGHT} !important; "
     f"background-color: {COLOR_BG_SURFACE} !important; "
     f"border-color: {COLOR_BORDER_ACCENT} !important; "
+    f"}} "
+    f"QPushButton:hover, QPushButton#btn_base_secondary:hover {{ "
+    f"background-color: {COLOR_BG_HOVER} !important; "
+    f"border-color: {COLOR_ACCENT} !important; "
+    f"}} "
+    f"QPushButton:pressed, QPushButton#btn_base_secondary:pressed {{ "
+    f"background-color: {COLOR_BG_PRESS} !important; "
     f"}}"
 )
 
@@ -649,6 +659,28 @@ QPushButton#btn_revert:hover {{
     border-color: {COLOR_ACCENT_HOT};
 }}
 QPushButton#btn_revert:pressed {{
+    background-color: {COLOR_BG_PRESS};
+}}
+"""
+
+BTN_DELETE_PF_STYLE = f"""
+QPushButton#btn_delete_pf {{
+    color: {COLOR_CLOSE_HOT};
+    border-radius: 4px;
+    border: 1px solid {COLOR_BORDER_ACCENT};
+    padding: 0 8px;
+    background-color: {COLOR_BG_SURFACE};
+    font-size: 12px;
+    height: 28px;
+    min-height: 28px;
+    max-height: 28px;
+}}
+QPushButton#btn_delete_pf:hover {{
+    background-color: {COLOR_CLOSE_HOT};
+    border-color: {COLOR_ACCENT_HOT};
+    color: {COLOR_TEXT_WHITE};
+}}
+QPushButton#btn_delete_pf:pressed {{
     background-color: {COLOR_BG_PRESS};
 }}
 """
@@ -1039,6 +1071,15 @@ SECTION_TITLE_STYLE = f"""
 
 HINT_LABEL_STYLE = f"""
     font-size: 12px;
+    color: {COLOR_TEXT_MUTED};
+    background: transparent;
+    padding: 0;
+    margin: 0;
+"""
+
+# PF description label at the top of Penetration Fix panel
+PF_DESCRIPTION_LABEL_STYLE = f"""
+    font-size: 11px;
     color: {COLOR_TEXT_MUTED};
     background: transparent;
     padding: 0;

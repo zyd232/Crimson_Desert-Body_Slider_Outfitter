@@ -16,6 +16,7 @@ from .deformer_rmls import batch_fit_multi_part_clothing as fit_rmls
 from .deformer_bsw import batch_fit_multi_part_clothing as fit_bsw
 from .deformer_penetration_fix import resolve_penetration_for_parts
 from .outfit_index import OutfitIndexManager
+from .outfit_config_manager import OutfitConfigManager
 
 logger = logging.getLogger(__name__)
 
@@ -36,23 +37,12 @@ def deform_clothing(
     base_body_faces=None,
     k_neighbors=5,
     mls_alpha=1.0,
-    # Penetration fix parameters
-    use_penetration_fix=False,
-    penetration_fix_push_offset=0.001,
-    penetration_fix_max_iterations=8,
-    penetration_fix_smooth_iterations=2,
 ):
     """
     统一变形算法入口。
 
     所有算法共享通用参数，算法专属参数（base_body_faces, k_neighbors, mls_alpha）
     仅在对应算法使用时生效。
-
-    穿透修复参数：
-        use_penetration_fix: 是否启用位移场穿透修复
-        penetration_fix_push_offset: 安全间隙（默认 0.001 = 1mm）
-        penetration_fix_max_iterations: 最大迭代次数（默认 8）
-        penetration_fix_smooth_iterations: 平滑迭代次数（默认 2）
 
     返回格式：
         [{"deformed_verts": np.ndarray, "deformed_normals": Optional[np.ndarray]}, ...]
@@ -93,29 +83,6 @@ def deform_clothing(
             base_body_normals=base_body_normals,
         )
 
-    # ---- Post-processing: Penetration Fix ----
-    if use_penetration_fix and morphed_body_normals is not None:
-        logger.info("Applying displacement field penetration fix after deformation...")
-        try:
-            resolved_verts = resolve_penetration_for_parts(
-                body_verts=morphed_body_verts,
-                body_normals=morphed_body_normals,
-                parts_list=[
-                    {"verts": results[i]["deformed_verts"], "faces": parts_list[i].get("faces")}
-                    for i in range(len(results))
-                ],
-                push_offset=penetration_fix_push_offset,
-                max_iterations=penetration_fix_max_iterations,
-                smooth_iterations=penetration_fix_smooth_iterations,
-            )
-            for i, resolved in enumerate(resolved_verts):
-                results[i]["deformed_verts"] = resolved
-            logger.info("Penetration fix applied successfully.")
-        except Exception as e:
-            logger.error(f"Penetration fix failed: {e}", exc_info=True)
-            # Fallback: return original deformation results
-            logger.warning("Falling back to original deformation results.")
-
     return results
 
 
@@ -146,11 +113,6 @@ def _deform_outfit_worker(
     target_body_path = ctx["target_body_path"]
     target_body_root_dir = ctx["target_body_root_dir"]
     outfit_root_dir = ctx["outfit_root_dir"]
-    use_penetration_fix = ctx.get("use_penetration_fix", False)
-    penetration_fix_push_offset = ctx.get("penetration_fix_push_offset", 0.001)
-    penetration_fix_max_iterations = ctx.get("penetration_fix_max_iterations", 8)
-    penetration_fix_smooth_iterations = ctx.get("penetration_fix_smooth_iterations", 2)
-
     # 加载 outfit（通过 mesh_io）
     outfit_data = UnifiedMeshIO.load_mesh_as_numpy(outfit_path)
 
@@ -165,10 +127,6 @@ def _deform_outfit_worker(
         base_body_normals=base_body_normals,
         deform_algo=deform_algo,
         base_body_faces=base_body_faces,
-        use_penetration_fix=use_penetration_fix,
-        penetration_fix_push_offset=penetration_fix_push_offset,
-        penetration_fix_max_iterations=penetration_fix_max_iterations,
-        penetration_fix_smooth_iterations=penetration_fix_smooth_iterations,
     )
 
     # 写回变形结果
@@ -284,11 +242,6 @@ class OutfitterOrchestrator:
         max_workers: int = 1,
         index: Optional[OutfitIndexManager] = None,
         save_index: bool = True,
-        # Penetration fix parameters
-        use_penetration_fix: bool = False,
-        penetration_fix_push_offset: float = 0.001,
-        penetration_fix_max_iterations: int = 8,
-        penetration_fix_smooth_iterations: int = 2,
     ) -> bool:
         """
         针对单个 target body，按新路径规则批量处理 outfit：
@@ -440,10 +393,6 @@ class OutfitterOrchestrator:
                     cancel_callback=cancel_callback,
                     total_outfits=total_outfits,
                     save_index=(own_index and save_index),
-                    use_penetration_fix=use_penetration_fix,
-                    penetration_fix_push_offset=penetration_fix_push_offset,
-                    penetration_fix_max_iterations=penetration_fix_max_iterations,
-                    penetration_fix_smooth_iterations=penetration_fix_smooth_iterations,
                 )
             else:
                 # 并行处理：使用 ProcessPoolExecutor 以利用多核 CPU
@@ -461,10 +410,6 @@ class OutfitterOrchestrator:
                     "target_body_path": target_body_path,
                     "target_body_root_dir": target_body_root_dir,
                     "outfit_root_dir": outfit_root_dir,
-                    "use_penetration_fix": use_penetration_fix,
-                    "penetration_fix_push_offset": penetration_fix_push_offset,
-                    "penetration_fix_max_iterations": penetration_fix_max_iterations,
-                    "penetration_fix_smooth_iterations": penetration_fix_smooth_iterations,
                 }
 
                 cancelled = False
@@ -549,10 +494,6 @@ class OutfitterOrchestrator:
         cancel_callback,
         total_outfits,
         save_index,
-        use_penetration_fix=False,
-        penetration_fix_push_offset=0.001,
-        penetration_fix_max_iterations=8,
-        penetration_fix_smooth_iterations=2,
     ) -> bool:
         """
         串行执行 outfit 处理（原有逻辑保持不变）。
@@ -583,10 +524,6 @@ class OutfitterOrchestrator:
                 base_body_normals=base_body_normals,
                 deform_algo=deform_algo,
                 base_body_faces=base_body_faces,
-                use_penetration_fix=use_penetration_fix,
-                penetration_fix_push_offset=penetration_fix_push_offset,
-                penetration_fix_max_iterations=penetration_fix_max_iterations,
-                penetration_fix_smooth_iterations=penetration_fix_smooth_iterations,
             )
 
             for i, part in enumerate(outfit_data["parts"]):
@@ -628,3 +565,392 @@ class OutfitterOrchestrator:
                 pass
 
         return True
+
+
+# ------------------------------------------------------------------
+# Penetration Fix Only — 不依赖 Target Body，直接对 Original Outfit 处理
+# ------------------------------------------------------------------
+
+def build_penetration_fix_output_path(
+    output_directory: str,
+    outfit_root_dir: str,
+    outfit_path: str,
+) -> str:
+    """
+    构建 Penetration Fix 的导出路径：
+    {output_directory}/custom/penetration_fix/{outfit_relative_path}.obj
+
+    output_directory 已经是 exported_outfit/{char_id}，无需再加 char_id。
+    """
+    rel_path = os.path.relpath(outfit_path, outfit_root_dir)
+    out_path = os.path.join(
+        output_directory, "custom", "penetration_fix", rel_path
+    )
+    # 确保以 .obj 结尾
+    if not out_path.lower().endswith(".obj"):
+        out_path = out_path.rsplit(".", 1)[0] + ".obj"
+    return out_path
+
+
+def _penetration_fix_outfit_worker(
+    outfit_path: str,
+    ctx: dict,
+):
+    """
+    在子进程中执行单个 outfit 的 Penetration Fix 处理。
+
+    不依赖 Target Body，直接使用 Original Body 作为碰撞体，
+    使服装向外膨胀以消除与 Original Body 的穿透。
+    """
+    original_body_verts = ctx["original_body_verts"]
+    body_faces = ctx["body_faces"]
+    output_directory = ctx["output_directory"]
+    char_id = ctx["char_id"]
+    outfit_root_dir = ctx["outfit_root_dir"]
+    push_offset = ctx.get("push_offset", 0.001)
+    max_iterations = ctx.get("max_iterations", 8)
+    smooth_iterations = ctx.get("smooth_iterations", 2)
+
+    # 加载 outfit
+    outfit_data = UnifiedMeshIO.load_mesh_as_numpy(outfit_path)
+
+    # 计算 body normals（从 geometry）
+    body_normals = None
+    if body_faces is not None and len(body_faces) > 0:
+        try:
+            v = original_body_verts
+            f = body_faces
+            v0 = v[f[:, 0]]
+            v1 = v[f[:, 1]]
+            v2 = v[f[:, 2]]
+            face_normals = np.cross(v1 - v0, v2 - v0)
+            fn_norms = np.linalg.norm(face_normals, axis=1, keepdims=True)
+            fn_norms = np.maximum(fn_norms, 1e-8)
+            face_normals = face_normals / fn_norms
+            body_normals = np.zeros_like(v)
+            np.add.at(body_normals, f[:, 0], face_normals)
+            np.add.at(body_normals, f[:, 1], face_normals)
+            np.add.at(body_normals, f[:, 2], face_normals)
+            vn_norms = np.linalg.norm(body_normals, axis=1, keepdims=True)
+            vn_norms = np.maximum(vn_norms, 1e-8)
+            body_normals = body_normals / vn_norms
+        except Exception as _e:
+            logger.warning(f"Failed to compute body normals: {_e}")
+
+    if body_normals is None:
+        # 回退：使用 outfit 自带的 normals 或统一向上
+        body_normals = np.zeros_like(original_body_verts)
+        body_normals[:, 1] = 1.0
+
+    # 应用 Penetration Fix
+    resolved_verts = resolve_penetration_for_parts(
+        body_verts=original_body_verts,
+        body_normals=body_normals,
+        parts_list=[
+            {"verts": outfit_data["parts"][i]["verts"],
+             "faces": outfit_data["parts"][i].get("faces")}
+            for i in range(len(outfit_data["parts"]))
+        ],
+        push_offset=push_offset,
+        max_iterations=max_iterations,
+        smooth_iterations=smooth_iterations,
+    )
+
+    # 写回结果
+    for i, resolved in enumerate(resolved_verts):
+        outfit_data["parts"][i]["verts"] = resolved
+
+    # 构建输出路径
+    out_file_path = build_penetration_fix_output_path(
+        output_directory, outfit_root_dir, outfit_path
+    )
+    os.makedirs(os.path.dirname(out_file_path), exist_ok=True)
+
+    # 导出 OBJ
+    UnifiedMeshIO.save_as_obj(outfit_data, out_file_path)
+
+    # 删除同名的 .pac 文件
+    pac_candidate = out_file_path.rsplit(".", 1)[0] + ".pac"
+    if os.path.isfile(pac_candidate):
+        try:
+            os.remove(pac_candidate)
+        except Exception:
+            pass
+
+    # 返回元信息
+    original_outfit_rel = os.path.relpath(outfit_path, outfit_root_dir)
+    exported_file_rel = os.path.relpath(
+        out_file_path,
+        os.path.dirname(output_directory),  # root_dir
+    )
+    return {
+        "outfit_name": os.path.basename(outfit_path),
+        "original_outfit_rel": original_outfit_rel,
+        "exported_file_path": out_file_path,
+        "exported_file_rel": exported_file_rel,
+    }
+
+    # ------------------------------------------------------------------
+    # OutfitterOrchestrator 扩展方法（作为独立函数避免 self 绑定问题）
+    # ------------------------------------------------------------------
+
+
+def start_penetration_fix_for_outfits(
+    original_body_path: str,
+    outfit_file_paths: List[str],
+    outfit_root_dir: str,
+    output_directory: str,
+    char_id: str,
+    root_dir: str,
+    push_offset: float = 0.001,
+    max_iterations: int = 8,
+    smooth_iterations: int = 2,
+    max_workers: int = 1,
+    progress_callback: Optional[Callable[[int, int, str], None]] = None,
+    cancel_callback: Optional[Callable[[], bool]] = None,
+) -> bool:
+    """
+    对 outfit 文件直接应用 Penetration Fix，不依赖 Target Body。
+
+    流程：
+    1. 加载 original_body（作为 body 碰撞体）
+    2. 对每个 outfit：
+       a. 加载 outfit 原始模型
+       b. 调用 resolve_penetration_for_parts(body=original_body, cloth=outfit)
+       c. 导出到 exported_outfit/{char_id}/custom/penetration_fix/{outfit_rel}.obj
+       d. 更新 outfit_config/{char_id}.json
+
+    :param original_body_path: Original Body 文件的绝对路径（作为碰撞体）
+    :param outfit_file_paths: 原始 outfit 文件路径列表
+    :param outfit_root_dir: original_outfit/{char_id} 目录
+    :param output_directory: exported_outfit 的绝对路径
+    :param char_id: 角色 ID
+    :param root_dir: 项目根目录
+    :param push_offset: 安全间隙（默认 0.001 = 1mm）
+    :param max_iterations: 最大迭代次数
+    :param smooth_iterations: 平滑迭代次数
+    :param max_workers: 并行线程数
+    :param progress_callback: 进度回调 (current, total, name)
+    :param cancel_callback: 取消检查回调
+    :return: 是否成功
+    """
+    try:
+        # 加载 Original Body
+        original_body_data = UnifiedMeshIO.load_mesh_as_numpy(original_body_path)
+        original_body_verts = np.concatenate(
+            [p["verts"] for p in original_body_data["parts"]], axis=0
+        )
+
+        # 构建统一的 body faces
+        body_faces_list = []
+        vert_offset = 0
+        for p in original_body_data["parts"]:
+            faces = p.get("faces")
+            if faces is not None:
+                body_faces_list.append(faces + vert_offset)
+            vert_offset += len(p["verts"])
+        body_faces = (
+            np.concatenate(body_faces_list, axis=0) if body_faces_list else None
+        )
+
+        total_outfits = len(outfit_file_paths)
+
+        # 初始化 outfit_config_manager
+        config_mgr = OutfitConfigManager(root_dir)
+
+        # 初始化 outfit_index
+        index = OutfitIndexManager(root_dir, output_directory)
+        index.load()
+
+        pf_output_folder_rel = os.path.relpath(
+            os.path.join(output_directory, "custom", "penetration_fix"),
+            root_dir,
+        )
+
+        if max_workers <= 1:
+            # 串行处理
+            for i, outfit_path in enumerate(outfit_file_paths):
+                if cancel_callback is not None and cancel_callback():
+                    logger.info("Penetration Fix batch cancelled by user.")
+                    break
+
+                outfit_name = os.path.basename(outfit_path)
+                if progress_callback:
+                    progress_callback(i, total_outfits, outfit_name)
+
+                # 加载 outfit
+                outfit_data = UnifiedMeshIO.load_mesh_as_numpy(outfit_path)
+
+                # 计算 body normals
+                body_normals = None
+                if body_faces is not None and len(body_faces) > 0:
+                    try:
+                        v = original_body_verts
+                        f = body_faces
+                        v0 = v[f[:, 0]]
+                        v1 = v[f[:, 1]]
+                        v2 = v[f[:, 2]]
+                        face_normals = np.cross(v1 - v0, v2 - v0)
+                        fn_norms = np.linalg.norm(face_normals, axis=1, keepdims=True)
+                        fn_norms = np.maximum(fn_norms, 1e-8)
+                        face_normals = face_normals / fn_norms
+                        body_normals = np.zeros_like(v)
+                        np.add.at(body_normals, f[:, 0], face_normals)
+                        np.add.at(body_normals, f[:, 1], face_normals)
+                        np.add.at(body_normals, f[:, 2], face_normals)
+                        vn_norms = np.linalg.norm(body_normals, axis=1, keepdims=True)
+                        vn_norms = np.maximum(vn_norms, 1e-8)
+                        body_normals = body_normals / vn_norms
+                    except Exception as _e:
+                        logger.warning(f"Failed to compute body normals: {_e}")
+
+                if body_normals is None:
+                    body_normals = np.zeros_like(original_body_verts)
+                    body_normals[:, 1] = 1.0
+
+                # 应用 Penetration Fix
+                resolved_verts = resolve_penetration_for_parts(
+                    body_verts=original_body_verts,
+                    body_normals=body_normals,
+                    parts_list=[
+                        {"verts": outfit_data["parts"][j]["verts"],
+                         "faces": outfit_data["parts"][j].get("faces")}
+                        for j in range(len(outfit_data["parts"]))
+                    ],
+                    push_offset=push_offset,
+                    max_iterations=max_iterations,
+                    smooth_iterations=smooth_iterations,
+                )
+
+                # 写回结果
+                for j, resolved in enumerate(resolved_verts):
+                    outfit_data["parts"][j]["verts"] = resolved
+
+                # 构建输出路径
+                out_file_path = build_penetration_fix_output_path(
+                    output_directory, outfit_root_dir, outfit_path
+                )
+                os.makedirs(os.path.dirname(out_file_path), exist_ok=True)
+                UnifiedMeshIO.save_as_obj(outfit_data, out_file_path)
+
+                # 删除同名的 .pac 文件
+                pac_candidate = out_file_path.rsplit(".", 1)[0] + ".pac"
+                if os.path.isfile(pac_candidate):
+                    try:
+                        os.remove(pac_candidate)
+                    except Exception:
+                        pass
+
+                # 更新 outfit_index
+                try:
+                    original_outfit_rel = os.path.relpath(outfit_path, outfit_root_dir)
+                    exported_file_rel = os.path.relpath(out_file_path, root_dir)
+                    index.add_outfit_file(original_outfit_rel, exported_file_rel)
+                except Exception:
+                    pass
+
+                # 更新 outfit_config
+                try:
+                    outfit_mod_path = os.path.relpath(outfit_path, outfit_root_dir)
+                    exported_file_rel_for_config = os.path.relpath(out_file_path, root_dir)
+                    config_mgr.save_outfit_slider(
+                        char_id=char_id,
+                        outfit_mod_path=outfit_mod_path,
+                        slider_id="penetration_fix",
+                        slider_info={
+                            "name": "Penetration Fix",
+                            "path": exported_file_rel_for_config,
+                        },
+                    )
+                except Exception as _e:
+                    logger.warning(f"Failed to update outfit_config: {_e}")
+
+            # 保存 outfit_index
+            try:
+                index.save()
+            except Exception:
+                pass
+
+        else:
+            # 并行处理
+            parallel_ctx = {
+                "original_body_verts": original_body_verts,
+                "body_faces": body_faces,
+                "output_directory": output_directory,
+                "char_id": char_id,
+                "outfit_root_dir": outfit_root_dir,
+                "push_offset": push_offset,
+                "max_iterations": max_iterations,
+                "smooth_iterations": smooth_iterations,
+            }
+
+            cancelled = False
+
+            with ProcessPoolExecutor(max_workers=max_workers) as executor:
+                futures = {
+                    executor.submit(_penetration_fix_outfit_worker, op, parallel_ctx): op
+                    for op in outfit_file_paths
+                }
+
+                completed = 0
+                for fut in as_completed(futures):
+                    if not cancelled and cancel_callback is not None and cancel_callback():
+                        cancelled = True
+                        logger.info("Penetration Fix batch cancelled by user.")
+
+                    try:
+                        result = fut.result()
+                    except Exception as e:
+                        logger.error("Error processing outfit: %s", e, exc_info=True)
+                        continue
+
+                    outfit_name = result.get("outfit_name", "")
+                    original_outfit_rel = result.get("original_outfit_rel", "")
+                    exported_file_path = result.get("exported_file_path", "")
+                    exported_file_rel = result.get("exported_file_rel", "")
+
+                    completed += 1
+                    if progress_callback:
+                        try:
+                            progress_callback(completed - 1, total_outfits, outfit_name)
+                        except Exception:
+                            pass
+
+                    # 更新 outfit_index
+                    if original_outfit_rel and exported_file_rel:
+                        try:
+                            index.add_outfit_file(original_outfit_rel, exported_file_rel)
+                        except Exception:
+                            pass
+
+                    # 更新 outfit_config
+                    if original_outfit_rel and exported_file_path:
+                        try:
+                            exported_file_rel_for_config = os.path.relpath(
+                                exported_file_path, root_dir
+                            )
+                            config_mgr.save_outfit_slider(
+                                char_id=char_id,
+                                outfit_mod_path=original_outfit_rel,
+                                slider_id="penetration_fix",
+                                slider_info={
+                                    "name": "Penetration Fix",
+                                    "path": exported_file_rel_for_config,
+                                },
+                            )
+                        except Exception as _e:
+                            logger.warning(f"Failed to update outfit_config: {_e}")
+
+            # 保存 outfit_index
+            try:
+                index.save()
+            except Exception:
+                pass
+
+        return True
+
+    except Exception as e:
+        logger.error(
+            "Critical error in Penetration Fix batch pipeline: %s", e, exc_info=True
+        )
+        return False

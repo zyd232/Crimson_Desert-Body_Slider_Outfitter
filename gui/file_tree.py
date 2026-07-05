@@ -31,6 +31,7 @@ from PyQt6.QtGui import (
     QFont,
 )
 from PyQt6.QtWidgets import (
+    QApplication,
     QCheckBox,
     QFrame,
     QHeaderView,
@@ -74,6 +75,8 @@ class NoElideItemDelegate(QStyledItemDelegate):
 
 
 # ==========================================
+
+
 # 1. FileTree (通用文件树组件)
 # ==========================================
 
@@ -97,8 +100,10 @@ class FileTree(QWidget):
         target_body_root_dir: Optional[str] = None,
         T: Optional[Any] = None,
         max_workers: int = 0,
+        char_id: Optional[str] = None,
     ):
         super().__init__()
+        self.char_id = char_id
         self.root_dir = os.path.abspath(root_dir)
         self.header_label = header_label
         self.file_icon = file_icon
@@ -109,7 +114,7 @@ class FileTree(QWidget):
         self.max_workers = max_workers
         self.exported_root_dir = os.path.abspath(exported_root_dir) if exported_root_dir else None
         # exported_root_dir = {project_root}/exported_outfit/{char_id}/
-        # 所以需要向上走两级：先回到 exported_outfit/，再回到 project_root
+        # 向上走两级：{char_id}/ -> exported_outfit/ -> project_root
         self.project_root = os.path.abspath(os.path.join(self.exported_root_dir, "..", "..")) if self.exported_root_dir else None
         self.active_target_body_path = (
             os.path.abspath(active_target_body_path) if active_target_body_path else None
@@ -430,6 +435,32 @@ class FileTree(QWidget):
             item.setBackground(0, QColor())
             item.setForeground(0, QColor())
 
+
+    def _has_pf_config(self, original_path: str) -> bool:
+        """Check if outfit has Penetration Fix config entry."""
+        if not self.char_id or not self.project_root:
+            return False
+        try:
+            from core.outfit_config_manager import OutfitConfigManager
+            mod_path = os.path.relpath(original_path, self.root_dir)
+            mgr = OutfitConfigManager(self.project_root)
+            slider = mgr.get_outfit_slider(self.char_id, mod_path, "penetration_fix")
+            return slider is not None
+        except Exception:
+            return False
+
+
+    def _build_file_label(self, entry_name: str, is_completed: bool, has_pf: bool) -> str:
+        """Build display label: ✅ [PF] {icon} {name}"""
+        parts: List[str] = []
+        if is_completed:
+            parts.append("✅")
+        if has_pf:
+            parts.append("[PF]")
+        parts.append(self.file_icon)
+        parts.append(entry_name)
+        return " ".join(parts)
+
     def _build_tree(self):
         self._tree.clear()
         if not os.path.isdir(self.root_dir):
@@ -454,14 +485,14 @@ class FileTree(QWidget):
         for entry in sorted(files):
             full_path = os.path.join(self.root_dir, entry)
             exported = self._find_exported_file(full_path)
-            label = self.file_icon + " " + entry
-            if exported:
-                label = "✅ " + label
+            is_completed = exported is not None
+            has_pf = self._has_pf_config(full_path)
+            label = self._build_file_label(entry, is_completed, has_pf)
             item = QTreeWidgetItem(self._tree, [label])
-            item.setData(0, Qt.ItemDataRole.UserRole, {"type": "file", "path": full_path, "exported_path": exported or None})
+            item.setData(0, Qt.ItemDataRole.UserRole, {"type": "file", "path": full_path, "exported_path": exported or None, "has_pf": has_pf})
             item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
             item.setData(0, Qt.ItemDataRole.CheckStateRole, Qt.CheckState.Unchecked)
-            if exported:
+            if is_completed:
                 self._apply_completed_style(item, True)
 
     def _populate_dir(self, dir_path: str, parent_item: QTreeWidgetItem):
@@ -489,14 +520,14 @@ class FileTree(QWidget):
         for entry in sorted(files):
             full_path = os.path.join(dir_path, entry)
             exported = self._find_exported_file(full_path)
-            label = self.file_icon + " " + entry
-            if exported:
-                label = "✅ " + label
+            is_completed = exported is not None
+            has_pf = self._has_pf_config(full_path)
+            label = self._build_file_label(entry, is_completed, has_pf)
             item = QTreeWidgetItem(parent_item, [label])
-            item.setData(0, Qt.ItemDataRole.UserRole, {"type": "file", "path": full_path, "exported_path": exported or None})
+            item.setData(0, Qt.ItemDataRole.UserRole, {"type": "file", "path": full_path, "exported_path": exported or None, "has_pf": has_pf})
             item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
             item.setData(0, Qt.ItemDataRole.CheckStateRole, Qt.CheckState.Unchecked)
-            if exported:
+            if is_completed:
                 self._apply_completed_style(item, True)
 
     # ---- Checkbox change handling ----
@@ -669,7 +700,10 @@ class FileTree(QWidget):
             meta["exported_path"] = exported or None
             item.setData(0, Qt.ItemDataRole.UserRole, meta)
             entry_name = os.path.basename(p)
-            label = ("✅ " + self.file_icon + " " + entry_name) if is_completed else (self.file_icon + " " + entry_name)
+            has_pf = self._has_pf_config(p)
+            label = self._build_file_label(entry_name, is_completed, has_pf)
+            meta["has_pf"] = has_pf
+            item.setData(0, Qt.ItemDataRole.UserRole, meta)
             item.setText(0, label)
             self._apply_completed_style(item, is_completed)
         if self._current_activated_load_path:
@@ -681,6 +715,10 @@ class FileTree(QWidget):
                     self._current_activated_load_path = new_load_path
                     self.deactivated_file_changed.emit(old_path)
                     self.activated_file_changed.emit(new_load_path)
+
+    def set_char_id(self, char_id: str):
+        """Update character ID for PF badge state."""
+        self.char_id = char_id
 
     def _cancel_existing_refresh(self):
         worker = getattr(self, "_refresh_worker", None)
@@ -879,7 +917,10 @@ class FileTree(QWidget):
                     continue
                 self._apply_completed_style(item, is_completed)
                 entry_name = os.path.basename(path)
-                label = ("✅ " + self.file_icon + " " + entry_name) if is_completed else (self.file_icon + " " + entry_name)
+                has_pf = self._has_pf_config(path)
+                label = self._build_file_label(entry_name, is_completed, has_pf)
+                meta["has_pf"] = has_pf
+                item.setData(0, Qt.ItemDataRole.UserRole, meta)
                 item.setText(0, label)
                 meta["exported_path"] = exported_path or None
                 item.setData(0, Qt.ItemDataRole.UserRole, meta)

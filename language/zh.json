@@ -66,7 +66,8 @@
   "algo_bsw": "BSW（高保真）",
 
   "group_penetration_fix": "穿透修复",
-  "label_use_penetration_fix": "启用穿透修复",
+  "desc_pf_description": "Penetration Fix [PF] 功能可以建立一个自定义滑块，该滑块的 target mesh 将强行包裹 original body，在 Body Slider Pro 中可以与其他滑块搭配使用。",
+  "label_use_penetration_fix": "为批处理启用穿透修复",
   "label_pf_push_offset": "修复安全间隙",
   "label_pf_push_offset_tip": "修复后服装与身体的安全距离（米）。默认 0.001 = 1mm。",
   "label_pf_max_iterations": "修复最大迭代",
@@ -85,6 +86,7 @@
   "chk_show_original_body": "显示原始身体 / 隐藏目标身体",
 
   "btn_process_single": "处理当前激活项",
+  "btn_pf_process_active": "为激活项添加穿透修复",
   "btn_reset": "重置",
   "btn_browse": "浏览",
   "btn_refresh": "刷新",
@@ -199,5 +201,18 @@
   "confirm_delete_char_warning": "确定要删除角色 '{name}' 吗？此操作将删除以下数据：",
   "confirm_delete_no_data": "该角色没有关联的数据文件。",
   "confirm_delete_irreversible": "此操作不可撤销，是否继续？",
-  "char_pack_tag_exists": "已存在"
+  "char_pack_tag_exists": "已存在",
+
+  "status_pf_completed": "穿透修复完成。",
+  "status_pf_processing": "正在对服装应用穿透修复...",
+  "chk_show_pf_outfit": "显示穿透修复服装",
+
+  "btn_delete_pf": "删除已勾选项的穿透修复 [PF]",
+  "tooltip_delete_pf": "删除已勾选服装项的穿透修复文件。",
+  "delete_pf_no_selection_msg": "未勾选服装项。请先勾选一个或多个服装项。",
+  "delete_pf_no_selection_title": "未选择",
+  "delete_pf_confirm_title": "确认删除",
+  "delete_pf_confirm_msg": "删除 {count} 个已勾选服装项的穿透修复文件？此操作不可撤销。",
+  "status_pf_deleted": "穿透修复文件已删除。",
+  "status_pf_deleting": "正在删除穿透修复文件..."
 }

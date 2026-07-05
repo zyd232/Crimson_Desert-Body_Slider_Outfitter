@@ -789,9 +789,25 @@ def export_character_and_outfits_pack(
                 add_staging(src_full, mesh_rel)
 
     # 3.5) outfit_config - only the activated character's outfit config file
+    #     Convert .obj paths to .pac within the JSON before staging
     char_outfit_config_file = os.path.join(resource_dir, "outfit_config", f"{character_id}.json")
     if os.path.isfile(char_outfit_config_file):
-        add_staging(char_outfit_config_file, f"outfit_config/{character_id}.json")
+        try:
+            with open(char_outfit_config_file, "r", encoding="utf-8") as f:
+                config_data = json.load(f)
+            # Convert .obj -> .pac in all path fields (recursive)
+            config_data = _replace_obj_with_pac_in_index(config_data)
+            config_dest = os.path.join(
+                staging_dir, "outfit_config", f"{character_id}.json"
+            )
+            os.makedirs(os.path.dirname(config_dest), exist_ok=True)
+            with open(config_dest, "w", encoding="utf-8") as f:
+                json.dump(config_data, f, indent=4, ensure_ascii=False)
+            entries.append(f"outfit_config/{character_id}.json")
+            file_entries.append((config_dest, f"outfit_config/{character_id}.json"))
+        except Exception:
+            # Fallback: direct copy if JSON processing fails
+            add_staging(char_outfit_config_file, f"outfit_config/{character_id}.json")
 
     # 4) original_outfit - only completed outfit files for the activated character
     #    Read outfit_index.json's "outfits" values (exported_outfit paths) and derive

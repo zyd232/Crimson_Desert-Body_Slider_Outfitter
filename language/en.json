@@ -66,7 +66,8 @@
   "algo_bsw": "BSW (High Fidelity)",
 
   "group_penetration_fix": "Penetration Fix",
-  "label_use_penetration_fix": "Enable Penetration Fix",
+  "desc_pf_description": "Penetration Fix [PF] creates a custom slider whose target mesh will forcibly wrap around the original body. In Body Slider Pro, it can be combined with other sliders.",
+  "label_use_penetration_fix": "Enable Penetration Fix for Batch",
   "label_pf_push_offset": "Fix Safety Gap",
   "label_pf_push_offset_tip": "Safety distance (m) between clothing and body after fix. Default 0.001 = 1mm.",
   "label_pf_max_iterations": "Fix Max Iterations",
@@ -85,6 +86,7 @@
   "chk_show_original_body": "Show Original Body / Hide Target Body",
 
   "btn_process_single": "Process for Active Item",
+  "btn_pf_process_active": "Add Penetration Fix for Active Item",
   "btn_reset": "Reset",
   "btn_browse": "Browse",
   "btn_refresh": "Refresh",
@@ -198,5 +200,18 @@
   "confirm_delete_char_warning": "Are you sure you want to delete character '{name}'? This will delete the following data:",
   "confirm_delete_no_data": "No associated data files found for this character.",
   "confirm_delete_irreversible": "This action cannot be undone. Continue?",
-  "char_pack_tag_exists": "already exists"
+  "char_pack_tag_exists": "already exists",
+
+  "status_pf_completed": "Penetration Fix completed.",
+  "status_pf_processing": "Applying Penetration Fix to outfit...",
+  "chk_show_pf_outfit": "Show Penetration Fix Outfit",
+
+  "btn_delete_pf": "Delete Penetration Fix [PF] for Checked Items",
+  "tooltip_delete_pf": "Delete Penetration Fix files for checked outfit items.",
+  "delete_pf_no_selection_msg": "No outfit items checked. Please check one or more outfit items first.",
+  "delete_pf_no_selection_title": "No Selection",
+  "delete_pf_confirm_title": "Confirm Delete",
+  "delete_pf_confirm_msg": "Delete Penetration Fix files for {count} checked outfit(s)? This action cannot be undone.",
+  "status_pf_deleted": "Penetration Fix files deleted.",
+  "status_pf_deleting": "Deleting Penetration Fix files..."
 }

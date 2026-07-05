@@ -589,6 +589,7 @@ class MeshViewer(QOpenGLWidget):
             "darkgray": (0.3, 0.3, 0.3),
             "black": (0.0, 0.0, 0.0),
             "orange": (224.0 / 255.0, 122.0 / 255.0, 54.0 / 255.0),
+            "green": (0.2, 0.8, 0.2),
         }
         if c in named:
             return named[c]

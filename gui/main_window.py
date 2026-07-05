@@ -59,6 +59,7 @@ from core.character_pack_importer import (
     CharacterPackError,
 )
 from core.character_manager import CharacterManager
+from core.orchestrator import build_penetration_fix_output_path
 from core.i18n import (
     scan_available_languages,
     TranslationProxy,
@@ -73,11 +74,13 @@ from .styles import (
     BTN_PRIMARY_GREEN_STYLE,
     BTN_SECONDARY_STYLE,
     BTN_RESET_CAM_STYLE,
+    BTN_DELETE_PF_STYLE,
     PATH_INPUT_READONLY_STYLE,
     SECTION_TITLE_STYLE,
     SECTION_SEPARATOR_STYLE,
     HINT_LABEL_STYLE,
     STATUS_LABEL_STYLE,
+    PF_DESCRIPTION_LABEL_STYLE,
     VIEWER_BOTTOM_BAR_STYLE,
     PARAM_HINT_LABEL_STYLE,
     PARAM_INPUT_STYLE,
@@ -101,7 +104,6 @@ from .components import (
     NoWheelSpinBox,
     NoWheelComboBox,
     WireframeButton,
-    CollapsibleGroupBox,
 )
 from .batch_progress_dialog import BatchProgressDialog
 from .queue_panel import OutfitQueueTree
@@ -326,6 +328,7 @@ class OutfitterMainWindow(QMainWindow, FramelessWindowMixin):
             QTimer.singleShot(300, self._restore_last_activated_target)
             QTimer.singleShot(500, self._restore_last_activated_outfit)
             QTimer.singleShot(800, self._apply_show_original_body_on_startup)
+            QTimer.singleShot(900, self._apply_show_pf_outfit_on_startup)
             QTimer.singleShot(1000, self._final_startup_loading_check)
             QTimer.singleShot(4000, self._hide_startup_loading)
         except Exception as e:
@@ -470,6 +473,8 @@ class OutfitterMainWindow(QMainWindow, FramelessWindowMixin):
             self.btn_start.setText(self.T["btn_start_batch"])
         if hasattr(self, "btn_process_single"):
             self.btn_process_single.setText(self.T["btn_process_single"])
+        if hasattr(self, "btn_pf_process_active"):
+            self.btn_pf_process_active.setText(self.T["btn_pf_process_active"])
         if hasattr(self, "_btn_wireframe"):
             self._btn_wireframe.setText(self.T["btn_wireframe_toggle"])
         if hasattr(self, "_btn_reset_cam"):
@@ -595,8 +600,15 @@ class OutfitterMainWindow(QMainWindow, FramelessWindowMixin):
         except Exception:
             pass
 
+        if hasattr(self, "lbl_pf_description"):
+            self.lbl_pf_description.setText(self.T["desc_pf_description"])
         if hasattr(self, "chk_use_penetration_fix"):
             self.chk_use_penetration_fix.setText(self.T["label_use_penetration_fix"])
+        if hasattr(self, "chk_show_pf_outfit"):
+            self.chk_show_pf_outfit.setText(self.T["chk_show_pf_outfit"])
+        if hasattr(self, "btn_delete_pf"):
+            self.btn_delete_pf.setText(self.T["btn_delete_pf"])
+            self.btn_delete_pf.setToolTip(self.T["tooltip_delete_pf"])
         if hasattr(self, "lbl_pf_push_offset"):
             self.lbl_pf_push_offset.setText(self.T["label_pf_push_offset"])
         if hasattr(self, "lbl_pf_max_iterations"):
@@ -704,6 +716,7 @@ class OutfitterMainWindow(QMainWindow, FramelessWindowMixin):
             self.queue.set_root_dir(self.original_outfit_dir)
             self.queue.set_exported_outfit_dir(self.output_dir)
             self.queue.set_target_body_root_dir(self.target_body_dir)
+            self.queue.set_char_id(char_id)
             self.queue.refresh_queue()
         
         # Clear 3D viewer
@@ -1002,6 +1015,11 @@ class OutfitterMainWindow(QMainWindow, FramelessWindowMixin):
 
     # ------------ 3D activation handlers ------------
 
+    def _is_pf_outfit_mode(self) -> bool:
+        """Check if Show Penetration Fix Outfit is currently active."""
+        chk_pf = getattr(self, "chk_show_pf_outfit", None)
+        return chk_pf is not None and chk_pf.isChecked()
+
     def _on_target_body_activated(self, file_path: str):
         if not file_path:
             return
@@ -1014,6 +1032,11 @@ class OutfitterMainWindow(QMainWindow, FramelessWindowMixin):
             if queue is not None:
                 queue.set_active_target_body_path(original_path)
                 queue.start_async_refresh_for_target_change()
+
+        # In PF mode, do not modify viewer (PF model is independent of target body)
+        if self._is_pf_outfit_mode():
+            self._update_process_single_enabled()
+            return
 
         try:
             chk = getattr(self, "chk_show_original_body", None)
@@ -1039,14 +1062,11 @@ class OutfitterMainWindow(QMainWindow, FramelessWindowMixin):
 
         if success:
             QTimer.singleShot(30, self._check_startup_loading_after_activations)
+            self._update_process_single_enabled()
 
     def _on_target_body_deactivated(self, file_path: str):
         if not file_path:
             return
-        viewer = getattr(self, "_mesh_viewer", None)
-        if not viewer:
-            return
-        viewer.clear_prefix("target_body")
 
         queue = getattr(self, "queue", None)
         current_activated = self._target_body_tree.get_activated_file_path()
@@ -1060,12 +1080,34 @@ class OutfitterMainWindow(QMainWindow, FramelessWindowMixin):
                 queue.start_async_refresh_for_target_change()
             self.config.save_activated_target_body_path("")
 
+        # In PF mode, do not clear target_body from viewer (PF model is independent)
+        if self._is_pf_outfit_mode():
+            self._update_process_single_enabled()
+            return
+
+        viewer = getattr(self, "_mesh_viewer", None)
+        if not viewer:
+            return
+        viewer.clear_prefix("target_body")
+        self._update_process_single_enabled()
+
     def _on_outfit_queue_activated(self, file_path: str):
         if not file_path:
             return
         original_path = self.queue.get_activated_file_path()
         if original_path:
             self.config.save_activated_outfit_path(original_path)
+
+        # Re-enable buttons when valid outfit is active (before viewer check)
+        self.btn_pf_process_active.setEnabled(True)
+        apply_gray_style(self.btn_pf_process_active, gray=False)
+        self._update_process_single_enabled()
+        QTimer.singleShot(50, self._update_show_pf_outfit_enabled)
+
+        # In PF mode, refresh viewer with PF model instead of normal outfit
+        if self._is_pf_outfit_mode():
+            self._refresh_viewer_for_pf_outfit()
+            return
 
         viewer = getattr(self, "_mesh_viewer", None)
         if not viewer:
@@ -1094,10 +1136,31 @@ class OutfitterMainWindow(QMainWindow, FramelessWindowMixin):
             QTimer.singleShot(30, self._check_startup_loading_after_activations)
 
     def _on_outfit_queue_deactivated(self, file_path: str):
-        viewer = getattr(self, "_mesh_viewer", None)
-        if viewer:
-            viewer.clear_prefix("outfit")
+        # In PF mode, clear PF-related meshes (no active outfit to show)
+        if self._is_pf_outfit_mode():
+            viewer = getattr(self, "_mesh_viewer", None)
+            if viewer:
+                viewer.clear_prefix("pf_outfit")
+                viewer.clear_prefix("original_body")
+        else:
+            viewer = getattr(self, "_mesh_viewer", None)
+            if viewer:
+                viewer.clear_prefix("outfit")
         self.config.save_activated_outfit_path("")
+        # Disable buttons when no valid outfit is active (e.g., folder selected)
+        self.btn_pf_process_active.setEnabled(False)
+        apply_gray_style(self.btn_pf_process_active, gray=True)
+        self._update_process_single_enabled()
+        # Update Show Penetration Fix Outfit state
+        self._update_show_pf_outfit_enabled()
+
+    def _update_process_single_enabled(self):
+        """Update btn_process_single enabled state based on outfit and target body."""
+        has_outfit = self.queue.get_activated_file_path() is not None
+        has_target = self._target_body_tree.get_activated_file_path() is not None
+        enabled = has_outfit and has_target
+        self.btn_process_single.setEnabled(enabled)
+        apply_gray_style(self.btn_process_single, gray=not enabled)
 
     # ------------ middle panel: Outfit Queue ------------
 
@@ -1120,6 +1183,7 @@ class OutfitterMainWindow(QMainWindow, FramelessWindowMixin):
             target_body_root_dir=self.target_body_dir or None,
             T=self.T,
             max_workers=self.config.load_max_workers(),
+            char_id=self.active_char_id,
         )
 
         self.queue.activated_file_changed.connect(self._on_outfit_queue_activated)
@@ -1322,20 +1386,27 @@ class OutfitterMainWindow(QMainWindow, FramelessWindowMixin):
         self._algo_hint.setFixedHeight(24)
         params_layout.addWidget(self._algo_hint)
 
-        # ---- Penetration Fix Group (collapsible, default collapsed) ----
-        self._pf_group = CollapsibleGroupBox(self.T["group_penetration_fix"])
-        self._pf_group.setCollapsed(True)
-        pf_group_layout = self._pf_group.layout()
+        # Single-preview button
+        self.btn_process_single = SmoothHoverButton(self.T["btn_process_single"])
+        self.btn_process_single.setObjectName("btn_base_secondary")
+        self.btn_process_single.clicked.connect(self._on_process_single)
+        params_layout.addWidget(self.btn_process_single)
 
-        # Enable checkbox
-        pf_enable_row = QHBoxLayout()
-        pf_enable_row.setSpacing(6)
-        self.chk_use_penetration_fix = QCheckBox(self.T["label_use_penetration_fix"])
-        self.chk_use_penetration_fix.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.chk_use_penetration_fix.setChecked(self.config.load_use_penetration_fix())
-        self.chk_use_penetration_fix.stateChanged.connect(self._on_pf_mode_changed)
-        pf_enable_row.addWidget(self.chk_use_penetration_fix, stretch=1)
-        pf_group_layout.addLayout(pf_enable_row)
+        layout.addWidget(self._params_group)
+
+        # ---- Penetration Fix Group (independent panel) ----
+        self._pf_group = QGroupBox(self.T["group_penetration_fix"])
+        self._pf_group.setObjectName("section_card_group")
+        pf_group_layout = QVBoxLayout(self._pf_group)
+        pf_group_layout.setContentsMargins(10, 14, 10, 10)
+        pf_group_layout.setSpacing(8)
+
+        # Description label at the top
+        self.lbl_pf_description = QLabel(self.T["desc_pf_description"])
+        self.lbl_pf_description.setObjectName("pf_description_label")
+        self.lbl_pf_description.setStyleSheet(PF_DESCRIPTION_LABEL_STYLE)
+        self.lbl_pf_description.setWordWrap(True)
+        pf_group_layout.addWidget(self.lbl_pf_description)
 
         # Push Offset
         pf_offset_row = QHBoxLayout()
@@ -1401,21 +1472,45 @@ class OutfitterMainWindow(QMainWindow, FramelessWindowMixin):
         pf_smooth_row.addWidget(btn_reset_pf_smooth)
         pf_group_layout.addLayout(pf_smooth_row)
 
-        params_layout.addWidget(self._pf_group)
+        # Show PF Outfit checkbox
+        pf_show_row = QHBoxLayout()
+        pf_show_row.setSpacing(6)
+        self.chk_show_pf_outfit = QCheckBox(self.T["chk_show_pf_outfit"])
+        self.chk_show_pf_outfit.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.chk_show_pf_outfit.stateChanged.connect(self._on_show_pf_outfit_changed)
+        pf_show_row.addWidget(self.chk_show_pf_outfit, stretch=1)
+        pf_group_layout.addLayout(pf_show_row)
 
-        # Init PF state
-        if self.chk_use_penetration_fix.isChecked():
-            self._on_pf_mode_changed(self.chk_use_penetration_fix.checkState())
-        else:
-            self._apply_pf_gray_on_startup()
+        # Process Single PF button
+        btn_pf_single = SmoothHoverButton(self.T["btn_pf_process_active"])
+        btn_pf_single.setObjectName("btn_base_secondary")
+        btn_pf_single.clicked.connect(self._on_process_single_pf)
+        self.btn_pf_process_active = btn_pf_single
+        pf_group_layout.addWidget(btn_pf_single)
 
-        # Single-preview button
-        self.btn_process_single = SmoothHoverButton(self.T["btn_process_single"])
-        self.btn_process_single.setObjectName("btn_base_secondary")
-        self.btn_process_single.clicked.connect(self._on_process_single)
-        params_layout.addWidget(self.btn_process_single)
+        # Delete PF button
+        pf_delete_row = QHBoxLayout()
+        pf_delete_row.setSpacing(6)
+        self.btn_delete_pf = SmoothHoverButton(self.T["btn_delete_pf"])
+        self.btn_delete_pf.setObjectName("btn_delete_pf")
+        self.btn_delete_pf.setStyleSheet(BTN_DELETE_PF_STYLE)
+        self.btn_delete_pf.setFixedHeight(BUTTON_HEIGHT_INPUT)
+        self.btn_delete_pf.setToolTip(self.T["tooltip_delete_pf"])
+        self.btn_delete_pf.clicked.connect(self._on_delete_pf_for_checked_outfits)
+        pf_delete_row.addWidget(self.btn_delete_pf, stretch=1)
+        pf_group_layout.addLayout(pf_delete_row)
 
-        layout.addWidget(self._params_group)
+        # Enable checkbox
+        pf_enable_row = QHBoxLayout()
+        pf_enable_row.setSpacing(6)
+        self.chk_use_penetration_fix = QCheckBox(self.T["label_use_penetration_fix"])
+        self.chk_use_penetration_fix.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.chk_use_penetration_fix.setChecked(self.config.load_use_penetration_fix())
+        self.chk_use_penetration_fix.stateChanged.connect(self._on_pf_mode_changed)
+        pf_enable_row.addWidget(self.chk_use_penetration_fix, stretch=1)
+        pf_group_layout.addLayout(pf_enable_row)
+
+        layout.addWidget(self._pf_group)
 
         # Actions
         self._actions_group = QGroupBox(self.T["group_actions"])
@@ -2121,63 +2216,9 @@ class OutfitterMainWindow(QMainWindow, FramelessWindowMixin):
 
     # ------------ Penetration Fix handlers ------------
 
-    def _apply_pf_gray_on_startup(self):
-        pf_controls = [
-            self.lbl_pf_push_offset,
-            self.spin_pf_push_offset,
-            self.lbl_pf_max_iterations,
-            self.edt_pf_max_iterations,
-            self.lbl_pf_smooth_iterations,
-            self.edt_pf_smooth_iterations,
-        ]
-        for c in pf_controls:
-            c.setEnabled(False)
-            apply_gray_style(c, gray=True)
-
-        pf_reset_buttons = []
-        pf_group = getattr(self, "_pf_group", None)
-        if pf_group is not None:
-            for child in pf_group.findChildren(QPushButton):
-                if child.objectName() == "btn_base_secondary":
-                    pf_reset_buttons.append(child)
-        for btn in pf_reset_buttons:
-            btn.setEnabled(False)
-            apply_gray_style(btn, gray=True)
-
     def _on_pf_mode_changed(self, state):
         use_pf = (state != 0)
         self.config.save_use_penetration_fix(use_pf)
-
-        pf_controls = [
-            self.lbl_pf_push_offset,
-            self.spin_pf_push_offset,
-            self.lbl_pf_max_iterations,
-            self.edt_pf_max_iterations,
-            self.lbl_pf_smooth_iterations,
-            self.edt_pf_smooth_iterations,
-        ]
-
-        pf_reset_buttons = []
-        pf_group = getattr(self, "_pf_group", None)
-        if pf_group is not None:
-            for child in pf_group.findChildren(QPushButton):
-                if child.objectName() == "btn_base_secondary":
-                    pf_reset_buttons.append(child)
-
-        if use_pf:
-            for c in pf_controls:
-                c.setEnabled(True)
-                apply_gray_style(c, gray=False)
-            for btn in pf_reset_buttons:
-                btn.setEnabled(True)
-                apply_gray_style(btn, gray=False)
-        else:
-            for c in pf_controls:
-                c.setEnabled(False)
-                apply_gray_style(c, gray=True)
-            for btn in pf_reset_buttons:
-                btn.setEnabled(False)
-                apply_gray_style(btn, gray=True)
 
     def _on_pf_push_offset_changed(self, value: float):
         self.config.save_penetration_fix_push_offset(value)
@@ -2198,6 +2239,90 @@ class OutfitterMainWindow(QMainWindow, FramelessWindowMixin):
         except (ValueError, TypeError):
             pass
 
+    # ------------ Delete Penetration Fix handler ------------
+
+    def _on_delete_pf_for_checked_outfits(self):
+        """Delete Penetration Fix files for checked (checkbox-selected) outfit items."""
+        from typing import Set
+
+        # 1. Collect checked outfit original paths
+        checked_outfit_paths: Set[str] = set()
+        tree = self.queue._tree
+        for i in range(tree.topLevelItemCount()):
+            self.queue._collect_checked_original_paths(tree.topLevelItem(i), checked_outfit_paths)
+
+        if not checked_outfit_paths:
+            from .dialogs import DarkMessageBox
+            dlg = DarkMessageBox(
+                self,
+                title=self.T["delete_pf_no_selection_title"],
+                text=self.T["delete_pf_no_selection_msg"],
+                icon=QMessageBox.Icon.Warning,
+            )
+            dlg.exec()
+            return
+
+        # 2. Confirmation dialog
+        count = len(checked_outfit_paths)
+        msg = self.T["delete_pf_confirm_msg"].format(count=count)
+        from .dialogs import DarkMessageBox
+        dlg = DarkMessageBox(
+            self,
+            title=self.T["delete_pf_confirm_title"],
+            text=msg,
+            icon=QMessageBox.Icon.Question,
+        )
+        if dlg.exec() != 1:  # Not OK
+            return
+
+        # 3. Delete PF files and config entries
+        self.lbl_status.setText(self.T["status_pf_deleting"])
+        deleted = 0
+        for outfit_path in checked_outfit_paths:
+            # Delete PF model file
+            pf_path = build_penetration_fix_output_path(
+                self.output_dir, self.original_outfit_dir, outfit_path
+            )
+            if os.path.isfile(pf_path):
+                try:
+                    os.remove(pf_path)
+                    deleted += 1
+                except Exception as e:
+                    logger.warning("Failed to delete PF file %s: %s", pf_path, e)
+
+            # Delete PF config entry from outfit_config/{char_id}.json
+            try:
+                from core.outfit_config_manager import OutfitConfigManager
+                config_mgr = OutfitConfigManager(self.resource_dir)
+                outfit_mod_path = os.path.relpath(outfit_path, self.original_outfit_dir)
+                config_mgr.delete_outfit_slider(self.active_char_id, outfit_mod_path, "penetration_fix")
+            except Exception as e:
+                logger.warning("Failed to delete PF config for %s: %s", outfit_path, e)
+
+        # 4. Clean up empty directories under custom/penetration_fix/
+        self._clean_empty_pf_dirs()
+
+        # 5. Full refresh to update PF badges
+        self.queue.refresh()
+
+        # 6. Refresh Show Penetration Fix Outfit state
+        self._update_show_pf_outfit_enabled()
+
+        self.lbl_status.setText(self.T["status_pf_deleted"])
+
+    def _clean_empty_pf_dirs(self):
+        """Remove empty directories under custom/penetration_fix/ after deletion.
+        Also remove the penetration_fix base directory itself if it becomes empty."""
+        pf_base = os.path.join(self.output_dir, "custom", "penetration_fix")
+        if not os.path.isdir(pf_base):
+            return
+        for dirpath, dirnames, filenames in os.walk(pf_base, topdown=False):
+            try:
+                if not os.listdir(dirpath):
+                    os.rmdir(dirpath)
+            except OSError:
+                pass
+
     # ------------ show_original_body ------------
 
     @pyqtSlot(int)
@@ -2207,6 +2332,11 @@ class OutfitterMainWindow(QMainWindow, FramelessWindowMixin):
         self._refresh_viewer_for_show_original_body()
 
     def _refresh_viewer_for_show_original_body(self):
+        # 如果 PF 已勾选，由 PF 逻辑接管 viewer 刷新
+        chk_pf = getattr(self, "chk_show_pf_outfit", None)
+        if chk_pf is not None and chk_pf.isChecked():
+            self._refresh_viewer_for_pf_outfit()
+            return
         viewer = getattr(self, "_mesh_viewer", None)
         if not viewer:
             return
@@ -2264,6 +2394,151 @@ class OutfitterMainWindow(QMainWindow, FramelessWindowMixin):
             if chk.isChecked() != show_original:
                 chk.setChecked(show_original)
             self._refresh_viewer_for_show_original_body()
+        except Exception:
+            pass
+
+    # ------------ show_pf_outfit ------------
+
+    def _has_pf_model_for_active_outfit(self) -> bool:
+        """Check if the currently active outfit has a PF model."""
+        active_outfit = self.queue.get_activated_file_path()
+        if not active_outfit:
+            return False
+        try:
+            from core.outfit_config_manager import OutfitConfigManager
+            config_mgr = OutfitConfigManager(self.resource_dir)
+            outfit_mod_path = os.path.relpath(active_outfit, self.original_outfit_dir)
+            slider = config_mgr.get_outfit_slider(
+                self.active_char_id, outfit_mod_path, "penetration_fix"
+            )
+            return slider is not None
+        except Exception:
+            return False
+
+    def _update_show_pf_outfit_enabled(self):
+        """Update checkbox enabled/gray state based on whether PF model exists."""
+        chk = getattr(self, "chk_show_pf_outfit", None)
+        if chk is None:
+            return
+        has_pf = self._has_pf_model_for_active_outfit()
+        chk.setEnabled(has_pf)
+        apply_gray_style(chk, gray=not has_pf)
+        if not has_pf and chk.isChecked():
+            chk.blockSignals(True)
+            chk.setChecked(False)
+            chk.blockSignals(False)
+            self.config.save_show_pf_outfit(False)
+            self._refresh_viewer_for_normal_mode()
+
+    @pyqtSlot(int)
+    def _on_show_pf_outfit_changed(self, state):
+        show_pf = (state != 0)
+        self.config.save_show_pf_outfit(show_pf)
+        # 联动 Show Original Body
+        chk_orig = getattr(self, "chk_show_original_body", None)
+        if chk_orig is not None:
+            chk_orig.blockSignals(True)
+            chk_orig.setChecked(show_pf)
+            chk_orig.blockSignals(False)
+            self.config.save_show_original_body(show_pf)
+        self._refresh_viewer_for_pf_outfit()
+
+    def _refresh_viewer_for_pf_outfit(self):
+        viewer = getattr(self, "_mesh_viewer", None)
+        if viewer is None:
+            return
+        chk = getattr(self, "chk_show_pf_outfit", None)
+        if chk is None:
+            return
+        if not chk.isChecked():
+            self._refresh_viewer_for_normal_mode()
+            return
+        active_outfit = self.queue.get_activated_file_path()
+        # 清除所有旧模型
+        viewer.clear_prefix("outfit")
+        viewer.clear_prefix("target_body")
+        viewer.clear_prefix("original_body")
+        viewer.clear_prefix("pf_outfit")
+        # 根据 Show Original Body 状态加载 Body
+        show_original = False
+        chk_orig = getattr(self, "chk_show_original_body", None)
+        if chk_orig is not None:
+            show_original = chk_orig.isChecked()
+        if show_original:
+            original_path = getattr(self, "original_body_path", "") or ""
+            if original_path and original_path.lower().endswith((".obj", ".pac")):
+                viewer.load_mesh_into_viewer(
+                    path=original_path,
+                    name="original_body",
+                    color="beige",
+                    clear_first=False,
+                    auto_fit_camera=False,
+                )
+        if not active_outfit:
+            return
+        pf_path = build_penetration_fix_output_path(
+            self.output_dir, self.original_outfit_dir, active_outfit
+        )
+        if not os.path.isfile(pf_path):
+            return
+        viewer.load_mesh_into_viewer(
+            path=pf_path,
+            name="pf_outfit",
+            color="green",
+            clear_first=False,
+            auto_fit_camera=False,
+        )
+
+    def _refresh_viewer_for_normal_mode(self):
+        """Restore normal preview: Target Body + Outfit."""
+        viewer = getattr(self, "_mesh_viewer", None)
+        if viewer is None:
+            return
+        viewer.clear_prefix("pf_outfit")
+        viewer.clear_prefix("original_body")
+        activated_target = self._target_body_tree.get_activated_file_path()
+        if activated_target:
+            viewer.clear_prefix("target_body")
+            viewer.load_mesh_into_viewer(
+                path=activated_target,
+                name="target_body",
+                color="white",
+                clear_first=False,
+                auto_fit_camera=False,
+            )
+        active_outfit = self.queue.get_activated_file_path()
+        if active_outfit:
+            load_path = active_outfit
+            exported = self.queue._find_exported_file(active_outfit)
+            if exported and os.path.isfile(exported):
+                load_path = exported
+            viewer.clear_prefix("outfit")
+            viewer.load_mesh_into_viewer(
+                path=load_path,
+                name="outfit",
+                color="orange",
+                clear_first=False,
+                auto_fit_camera=False,
+            )
+
+    def _apply_show_pf_outfit_on_startup(self):
+        try:
+            chk = getattr(self, "chk_show_pf_outfit", None)
+            if chk is None:
+                return
+            self._update_show_pf_outfit_enabled()
+            if chk.isEnabled() and self.config.load_show_pf_outfit():
+                chk.blockSignals(True)
+                chk.setChecked(True)
+                chk.blockSignals(False)
+                # 联动 Show Original Body
+                chk_orig = getattr(self, "chk_show_original_body", None)
+                if chk_orig is not None:
+                    chk_orig.blockSignals(True)
+                    chk_orig.setChecked(True)
+                    chk_orig.blockSignals(False)
+                    self.config.save_show_original_body(True)
+                self._refresh_viewer_for_pf_outfit()
         except Exception:
             pass
 
@@ -2366,6 +2641,140 @@ class OutfitterMainWindow(QMainWindow, FramelessWindowMixin):
             ),
         )
 
+    # ------------ single Penetration Fix action ------------
+
+    @pyqtSlot()
+    def _on_process_single_pf(self):
+        """Entry point for Penetration Fix on the active outfit item."""
+        from .dialogs import show_warning
+        if not self.original_body_path:
+            show_warning(self, self.T["status_must_set_original_body"], T=self.T)
+            return
+
+        active_outfit = self.queue.get_activated_file_path()
+        if not active_outfit:
+            show_warning(self, self.T["status_single_no_outfit_active"], T=self.T)
+            return
+
+        selected_items = self.queue._tree.selectedItems()
+        if len(selected_items) > 1:
+            show_warning(self, self.T["status_single_multi_outfit_active"], T=self.T)
+            return
+
+        self.btn_pf_process_active.setEnabled(False)
+        self.lbl_status.setText(self.T["status_starting"])
+
+        QTimer.singleShot(
+            50,
+            lambda: self._run_single_pf(outfit_path=active_outfit),
+        )
+
+    @pyqtSlot()
+    def _run_single_pf(self, outfit_path):
+        """Run Penetration Fix for a single outfit without Target Body."""
+        from core.orchestrator import start_penetration_fix_for_outfits
+
+        self._loading = LoadingOverlay(
+            self,
+            text=self.T["processing_outfits_text"],
+            small_window=True,
+            T=self.T
+        )
+
+        pf_push_offset = float(self.spin_pf_push_offset.value())
+        pf_max_iterations = self.edt_pf_max_iterations.get_value(
+            default=ConfigManager.DEFAULT_PENETRATION_FIX_MAX_ITERATIONS
+        )
+        pf_smooth_iterations = self.edt_pf_smooth_iterations.get_value(
+            default=ConfigManager.DEFAULT_PENETRATION_FIX_SMOOTH_ITERATIONS
+        )
+        max_workers = self.config.load_max_workers()
+        char_id = self.active_char_id
+
+        class PFWorker(QObject):
+            progress = pyqtSignal(int, int, str)
+            finished_ok = pyqtSignal(bool)
+
+            def __init__(self, mw, outfit):
+                super().__init__()
+                self.mw = mw
+                self.outfit_path = outfit
+
+            def run(self):
+                try:
+                    def progress(current, total, name):
+                        self.progress.emit(current, total, name)
+
+                    ok = start_penetration_fix_for_outfits(
+                        original_body_path=self.mw.original_body_path,
+                        outfit_file_paths=[self.outfit_path],
+                        outfit_root_dir=self.mw.original_outfit_dir,
+                        output_directory=self.mw.output_dir,
+                        char_id=char_id,
+                        root_dir=self.mw.resource_dir,
+                        push_offset=pf_push_offset,
+                        max_iterations=pf_max_iterations,
+                        smooth_iterations=pf_smooth_iterations,
+                        max_workers=max_workers,
+                        progress_callback=progress,
+                    )
+                    self.finished_ok.emit(ok)
+                except Exception as e:
+                    import logging
+                    logging.getLogger(__name__).error(
+                        "PF single error: %s", e, exc_info=True
+                    )
+                    self.finished_ok.emit(False)
+
+        thread = QThread()
+        worker = PFWorker(self, outfit_path)
+        worker.moveToThread(thread)
+        thread.started.connect(worker.run)
+
+        def on_prog(current, total, name):
+            if self._loading and hasattr(self._loading, "label"):
+                self._loading.label.setText(
+                    self.T["processing_item"].format(
+                        current=current + 1, total=total, name=name
+                    )
+                )
+
+        worker.progress.connect(on_prog)
+
+        def on_finished(ok):
+            self._hide_loading()
+            self.btn_pf_process_active.setEnabled(True)
+            if ok:
+                self.lbl_status.setText(self.T["status_pf_completed"])
+                self.queue.start_async_refresh_for_target_change()
+                self._maybe_refresh_active_outfit_preview()
+                # Refresh Show Penetration Fix Outfit state after PF processing
+                self._update_show_pf_outfit_enabled()
+            else:
+                self.lbl_status.setText(self.T["status_failed"])
+
+            def cleanup():
+                try:
+                    thread.quit()
+                except Exception:
+                    pass
+                try:
+                    thread.wait()
+                except Exception:
+                    pass
+                try:
+                    worker.deleteLater()
+                except Exception:
+                    pass
+                try:
+                    thread.deleteLater()
+                except Exception:
+                    pass
+            QTimer.singleShot(200, cleanup)
+
+        worker.finished_ok.connect(on_finished)
+        thread.start()
+
     @pyqtSlot()
     def _run_single_process(self, outfit_path, target_body_path, fit_threshold, push_offset):
         # Use a background thread so the UI stays responsive
@@ -2377,12 +2786,6 @@ class OutfitterMainWindow(QMainWindow, FramelessWindowMixin):
         )
 
         deform_algo = self.cmb_deform_algo.currentData() or "bsw"
-
-        # Penetration fix parameters
-        use_penetration_fix = self.chk_use_penetration_fix.isChecked()
-        pf_push_offset = float(self.spin_pf_push_offset.value())
-        pf_max_iterations = self.edt_pf_max_iterations.get_value(default=ConfigManager.DEFAULT_PENETRATION_FIX_MAX_ITERATIONS)
-        pf_smooth_iterations = self.edt_pf_smooth_iterations.get_value(default=ConfigManager.DEFAULT_PENETRATION_FIX_SMOOTH_ITERATIONS)
 
         class SingleWorker(QObject):
             progress = pyqtSignal(int, int, str)
@@ -2412,10 +2815,6 @@ class OutfitterMainWindow(QMainWindow, FramelessWindowMixin):
                     deform_algo=deform_algo,
                     progress_callback=progress,
                     root_dir=self.mw.resource_dir,
-                    use_penetration_fix=use_penetration_fix,
-                    penetration_fix_push_offset=pf_push_offset,
-                    penetration_fix_max_iterations=pf_max_iterations,
-                    penetration_fix_smooth_iterations=pf_smooth_iterations,
                 )
                 self.finished_ok.emit(ok)
 
@@ -2475,6 +2874,9 @@ class OutfitterMainWindow(QMainWindow, FramelessWindowMixin):
         pass
 
     def _maybe_refresh_active_outfit_preview(self):
+        # In PF mode, viewer is managed by _refresh_viewer_for_pf_outfit
+        if self._is_pf_outfit_mode():
+            return
         viewer = getattr(self, "_mesh_viewer", None)
         if not viewer:
             return
@@ -2527,22 +2929,34 @@ class OutfitterMainWindow(QMainWindow, FramelessWindowMixin):
         except Exception:
             return False
 
+    def _is_pf_completed(self, outfit_path: str) -> bool:
+        """Check if Penetration Fix output file already exists for the given outfit."""
+        if not self.output_dir or not self.original_outfit_dir:
+            return False
+        try:
+            pf_path = build_penetration_fix_output_path(
+                self.output_dir, self.original_outfit_dir, outfit_path
+            )
+            return os.path.isfile(pf_path)
+        except Exception:
+            return False
+
     def _on_start(self):
         from .dialogs import show_warning
         if not self.original_body_path:
             show_warning(self, self.T["status_must_set_original_body"], T=self.T)
-
-        selected_targets = self._target_body_tree.get_selected_files()
-        if len(selected_targets) == 0:
-            show_warning(self, self.T["status_must_select_target_body"], T=self.T)
             return
-
-        target_body_paths = list(selected_targets)
 
         items = list(self._outfit_selected_files)
         if not items:
             show_warning(self, self.T["status_must_select_outfits"], T=self.T)
             return
+
+        selected_targets = self._target_body_tree.get_selected_files()
+        if len(selected_targets) == 0:
+            show_warning(self, self.T["status_must_select_target_body"], T=self.T)
+            return
+        target_body_paths = list(selected_targets)
 
         self.btn_start.setEnabled(False)
         self.lbl_status.setText(self.T["status_starting"])
@@ -2556,6 +2970,150 @@ class OutfitterMainWindow(QMainWindow, FramelessWindowMixin):
                 items, target_body_paths, fit_threshold, push_offset
             ),
         )
+
+    @pyqtSlot()
+    def _run_pf_process(self, outfit_paths):
+        """
+        Run Penetration Fix batch processing without Target Body.
+        Uses start_penetration_fix_for_outfits from orchestrator.
+        """
+        from core.orchestrator import start_penetration_fix_for_outfits
+
+        pf_push_offset = float(self.spin_pf_push_offset.value())
+        pf_max_iterations = self.edt_pf_max_iterations.get_value(
+            default=ConfigManager.DEFAULT_PENETRATION_FIX_MAX_ITERATIONS
+        )
+        pf_smooth_iterations = self.edt_pf_smooth_iterations.get_value(
+            default=ConfigManager.DEFAULT_PENETRATION_FIX_SMOOTH_ITERATIONS
+        )
+        max_workers = self.config.load_max_workers()
+        char_id = self.active_char_id
+
+        total_tasks = len(outfit_paths)
+
+        # Progress dialog
+        progress_dlg = BatchProgressDialog(self, T=self.T)
+        progress_dlg.update_count(0, total_tasks)
+        progress_dlg.set_busy(True)
+
+        cancel_flag = {"cancelled": False}
+
+        def on_cancel_requested():
+            if not cancel_flag["cancelled"]:
+                cancel_flag["cancelled"] = True
+                try:
+                    progress_dlg.close()
+                except Exception:
+                    pass
+
+        progress_dlg.cancel_requested.connect(on_cancel_requested)
+
+        def on_open_folder():
+            folder = self.output_dir or os.path.join(self.resource_dir, "exported_outfit")
+            try:
+                if sys.platform == "win32":
+                    os.startfile(folder)
+                elif sys.platform == "darwin":
+                    os.system(f'open "{folder}"')
+                else:
+                    os.system(f'xdg-open "{folder}"')
+            except Exception:
+                pass
+
+        progress_dlg.open_folder_requested.connect(on_open_folder)
+
+        class PFWorker(QObject):
+            progress = pyqtSignal(int, int, str)
+            finished = pyqtSignal(bool)
+
+            def __init__(self, mw, outfits):
+                super().__init__()
+                self.mw = mw
+                self.outfit_paths = outfits
+
+            def run(self):
+                try:
+                    def cancel_callback():
+                        return cancel_flag["cancelled"]
+
+                    def make_progress_callback():
+                        def _progress(current, total, name):
+                            if cancel_flag["cancelled"]:
+                                return
+                            self.progress.emit(current + 1, total, name)
+                        return _progress
+
+                    ok = start_penetration_fix_for_outfits(
+                        original_body_path=self.mw.original_body_path,
+                        outfit_file_paths=self.outfit_paths,
+                        outfit_root_dir=self.mw.original_outfit_dir,
+                        output_directory=self.mw.output_dir,
+                        char_id=char_id,
+                        root_dir=self.mw.resource_dir,
+                        push_offset=pf_push_offset,
+                        max_iterations=pf_max_iterations,
+                        smooth_iterations=pf_smooth_iterations,
+                        max_workers=max_workers,
+                        progress_callback=make_progress_callback(),
+                        cancel_callback=cancel_callback,
+                    )
+                    self.finished.emit(ok)
+                except Exception as e:
+                    import logging
+                    logging.getLogger(__name__).error(
+                        "PF batch error: %s", e, exc_info=True
+                    )
+                    self.finished.emit(False)
+
+        thread = QThread()
+        worker = PFWorker(self, outfit_paths)
+        worker.moveToThread(thread)
+        thread.started.connect(worker.run)
+
+        def on_prog(current, total, name):
+            loading = getattr(self, "_loading", None)
+            if loading and hasattr(loading, "label"):
+                loading.label.setText(
+                    self.T["processing_item"].format(
+                        current=current, total=total, name=name
+                    )
+                )
+            progress_dlg.update_count(current, total)
+
+        worker.progress.connect(on_prog)
+
+        def on_finished(ok):
+            progress_dlg.set_busy(False)
+            if ok:
+                self.lbl_status.setText(self.T["status_pf_completed"])
+                self.queue.start_async_refresh_for_target_change()
+                self._maybe_refresh_active_outfit_preview()
+                # Refresh Show Penetration Fix Outfit state after PF processing
+                self._update_show_pf_outfit_enabled()
+            else:
+                self.lbl_status.setText(self.T["status_failed"])
+
+            def cleanup():
+                try:
+                    thread.quit()
+                except Exception:
+                    pass
+                try:
+                    thread.wait()
+                except Exception:
+                    pass
+                try:
+                    worker.deleteLater()
+                except Exception:
+                    pass
+                try:
+                    thread.deleteLater()
+                except Exception:
+                    pass
+            QTimer.singleShot(200, cleanup)
+
+        worker.finished.connect(on_finished)
+        thread.start()
 
     @pyqtSlot()
     def _run_process(
@@ -2579,17 +3137,36 @@ class OutfitterMainWindow(QMainWindow, FramelessWindowMixin):
                 effective = outfit_paths
             effective_outfits_by_target[target_body_path] = effective
 
-        total_tasks = sum(len(v) for v in effective_outfits_by_target.values())
+        total_deformation_tasks = sum(len(v) for v in effective_outfits_by_target.values())
 
         deform_algo = self.cmb_deform_algo.currentData() or "bsw"
 
-        # Penetration fix parameters
-        use_penetration_fix = self.chk_use_penetration_fix.isChecked()
-        pf_push_offset = float(self.spin_pf_push_offset.value())
-        pf_max_iterations = self.edt_pf_max_iterations.get_value(default=ConfigManager.DEFAULT_PENETRATION_FIX_MAX_ITERATIONS)
-        pf_smooth_iterations = self.edt_pf_smooth_iterations.get_value(default=ConfigManager.DEFAULT_PENETRATION_FIX_SMOOTH_ITERATIONS)
-
         max_workers = self.config.load_max_workers()
+
+        # Penetration Fix parameters for batch
+        apply_pf = self.chk_use_penetration_fix.isChecked()
+        pf_push_offset = float(self.spin_pf_push_offset.value())
+        pf_max_iterations = self.edt_pf_max_iterations.get_value(
+            default=ConfigManager.DEFAULT_PENETRATION_FIX_MAX_ITERATIONS
+        )
+        pf_smooth_iterations = self.edt_pf_smooth_iterations.get_value(
+            default=ConfigManager.DEFAULT_PENETRATION_FIX_SMOOTH_ITERATIONS
+        )
+
+        # Filter PF outfit paths when skip_completed is enabled
+        if apply_pf and skip_completed:
+            pf_outfit_paths = [
+                p for p in outfit_paths
+                if not self._is_pf_completed(p)
+            ]
+        elif apply_pf:
+            pf_outfit_paths = list(outfit_paths)
+        else:
+            pf_outfit_paths = []
+
+        # Calculate total tasks: deformation + PF (if enabled)
+        pf_task_count = len(pf_outfit_paths)
+        total_tasks = total_deformation_tasks + pf_task_count
 
         # Progress dialog (non-modal so event loop is not blocked)
         progress_dlg = BatchProgressDialog(self, T=self.T)
@@ -2628,7 +3205,9 @@ class OutfitterMainWindow(QMainWindow, FramelessWindowMixin):
             progress = pyqtSignal(int, int, str)  # current, total, name
             finished = pyqtSignal(bool)            # ok
 
-            def __init__(self, mw, eff, targets, ft, po, tw):
+            def __init__(self, mw, eff, targets, ft, po, tw, total_deformation_tasks,
+                         pf_outfit_paths, apply_pf, pf_push_offset, pf_max_iterations,
+                         pf_smooth_iterations):
                 super().__init__()
                 self.mw = mw
                 self.effective = eff
@@ -2636,6 +3215,12 @@ class OutfitterMainWindow(QMainWindow, FramelessWindowMixin):
                 self.fit_threshold = ft
                 self.push_offset = po
                 self.total_tasks = tw
+                self.total_deformation_tasks = total_deformation_tasks
+                self.pf_outfit_paths = pf_outfit_paths
+                self.apply_pf = apply_pf
+                self.pf_push_offset = pf_push_offset
+                self.pf_max_iterations = pf_max_iterations
+                self.pf_smooth_iterations = pf_smooth_iterations
 
             def run(self):
                 try:
@@ -2704,10 +3289,6 @@ class OutfitterMainWindow(QMainWindow, FramelessWindowMixin):
                                 max_workers=max_workers,
                                 index=shared_index,
                                 save_index=False,
-                                use_penetration_fix=use_penetration_fix,
-                                penetration_fix_push_offset=pf_push_offset,
-                                penetration_fix_max_iterations=pf_max_iterations,
-                                penetration_fix_smooth_iterations=pf_smooth_iterations,
                             )
                             if target_ok:
                                 any_processed = True
@@ -2732,6 +3313,40 @@ class OutfitterMainWindow(QMainWindow, FramelessWindowMixin):
                             logger.error(
                                 "Failed to save outfit_index after batch: %s", e, exc_info=True
                             )
+
+                    # Penetration Fix for checked outfits (runs once after all deformation)
+                    if self.apply_pf and not cancel_flag["cancelled"]:
+                        try:
+                            from core.orchestrator import start_penetration_fix_for_outfits
+
+                            def pf_progress_callback(current, total, name):
+                                if cancel_flag["cancelled"]:
+                                    return
+                                # PF progress is offset by deformation task count
+                                pf_offset = self.total_deformation_tasks
+                                self.progress.emit(pf_offset + current + 1, self.total_tasks, name)
+
+                            pf_ok = start_penetration_fix_for_outfits(
+                                original_body_path=self.mw.original_body_path,
+                                outfit_file_paths=self.pf_outfit_paths,
+                                outfit_root_dir=self.mw.original_outfit_dir,
+                                output_directory=self.mw.output_dir,
+                                char_id=self.mw.active_char_id,
+                                root_dir=self.mw.resource_dir,
+                                push_offset=self.pf_push_offset,
+                                max_iterations=self.pf_max_iterations,
+                                smooth_iterations=self.pf_smooth_iterations,
+                                max_workers=max_workers,
+                                progress_callback=pf_progress_callback,
+                                cancel_callback=cancel_callback,
+                            )
+                            if not pf_ok:
+                                ok = False
+                        except Exception as e:
+                            logger.error(
+                                "Penetration Fix batch error in batch processing: %s", e, exc_info=True
+                            )
+                            ok = False
 
                     self.finished.emit(ok and not cancel_flag["cancelled"])
                 except Exception as e:
@@ -2759,6 +3374,12 @@ class OutfitterMainWindow(QMainWindow, FramelessWindowMixin):
             fit_threshold,
             push_offset,
             total_tasks,
+            total_deformation_tasks,
+            pf_outfit_paths,
+            apply_pf,
+            pf_push_offset,
+            pf_max_iterations,
+            pf_smooth_iterations,
         )
         worker.moveToThread(thread)
         thread.started.connect(worker.run)
@@ -2807,6 +3428,9 @@ class OutfitterMainWindow(QMainWindow, FramelessWindowMixin):
                 # 统一使用异步刷新（遮罩 + 后台进程）
                 self.queue.start_async_refresh_for_target_change()
                 self._maybe_refresh_active_outfit_preview()
+                # Refresh Show Penetration Fix Outfit state after PF processing
+                if apply_pf:
+                    self._update_show_pf_outfit_enabled()
             else:
                 try:
                     progress_dlg.update_count(0, total_tasks)

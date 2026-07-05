@@ -27,6 +27,7 @@ class OutfitQueueTree(FileTree):
         target_body_root_dir: Optional[str] = None,
         T: Optional[Any] = None,
         max_workers: int = 0,
+        char_id: Optional[str] = None,
     ):
         super().__init__(
             root_dir=root_dir,
@@ -40,7 +41,12 @@ class OutfitQueueTree(FileTree):
             target_body_root_dir=target_body_root_dir,
             T=T,
             max_workers=max_workers,
+            char_id=char_id,
         )
+
+    def set_char_id(self, char_id: str):
+        """Update character ID for PF badge."""
+        super().set_char_id(char_id)
 
     def set_active_target_body_path(self, path: Optional[str]):
         """

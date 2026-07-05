@@ -65,7 +65,8 @@
   "algo_bsw": "BSW",
 
   "group_penetration_fix": "침투 수정",
-  "label_use_penetration_fix": "침투 수정 사용",
+  "desc_pf_description": "침투 수정 [PF] 기능은 커스텀 슬라이더를 생성하며, 해당 슬라이더의 타겟 메시는 원본 바디를 강제로 감쌉니다. Body Slider Pro에서 다른 슬라이더와 함께 사용할 수 있습니다.",
+  "label_use_penetration_fix": "일괄 처리용 침투 수정 사용",
   "label_pf_push_offset": "수정 안전 간격",
   "label_pf_push_offset_tip": "수정 후 의류와 몸체 사이의 안전 거리(m). 기본값 0.001 = 1mm.",
   "label_pf_max_iterations": "수정 최대 반복",
@@ -84,6 +85,7 @@
   "chk_show_original_body": "원본 바디 표시 / 목표 바디 숨기기",
 
   "btn_process_single": "현재 활성화된 항목 처리",
+  "btn_pf_process_active": "활성 항목에 침투 수정 추가",
   "btn_reset": "초기화",
   "btn_browse": "찾아보기",
   "btn_refresh": "새로고침",
@@ -198,5 +200,18 @@
   "confirm_delete_char_warning": "'{name}' 캐릭터를 삭제하시겠습니까? 다음 데이터가 삭제됩니다:",
   "confirm_delete_no_data": "이 캐릭터와 관련된 데이터 파일을 찾을 수 없습니다.",
   "confirm_delete_irreversible": "이 작업은 되돌릴 수 없습니다. 계속하시겠습니까?",
-  "char_pack_tag_exists": "이미 존재"
+  "char_pack_tag_exists": "이미 존재",
+
+  "status_pf_completed": "삽입 수정 완료.",
+  "status_pf_processing": "의상에 삽입 수정을 적용하는 중...",
+  "chk_show_pf_outfit": "침투 수정 의상 표시",
+
+  "btn_delete_pf": "체크된 항목의 침투 수정 [PF] 삭제",
+  "tooltip_delete_pf": "체크된 의상 항목의 침투 수정 파일을 삭제합니다.",
+  "delete_pf_no_selection_msg": "선택된 의상 항목이 없습니다. 먼저 하나 이상의 의상 항목을 선택하세요.",
+  "delete_pf_no_selection_title": "선택 안 함",
+  "delete_pf_confirm_title": "삭제 확인",
+  "delete_pf_confirm_msg": "{count}개 체크된 의상의 침투 수정 파일을 삭제하시겠습니까? 이 작업은 되돌릴 수 없습니다.",
+  "status_pf_deleted": "침투 수정 파일이 삭제되었습니다.",
+  "status_pf_deleting": "침투 수정 파일 삭제 중..."
 }

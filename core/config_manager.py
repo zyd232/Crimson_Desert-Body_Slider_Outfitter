@@ -426,6 +426,14 @@ class ConfigManager:
         """
         self.set("show_original_body", bool(value))
 
+    # ---------- show_pf_outfit ----------
+
+    def load_show_pf_outfit(self) -> bool:
+        return bool(self.get("show_pf_outfit", False))
+
+    def save_show_pf_outfit(self, value: bool):
+        self.set("show_pf_outfit", bool(value))
+
     # ---------- 并行处理配置 ----------
 
     @staticmethod
