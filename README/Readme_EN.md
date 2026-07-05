@@ -48,6 +48,18 @@ When you open Body Slider Outfitter, you will see four column panels:
 - **Column 4 (Right)**: Action panel, containing parameter settings and action buttons.
 - **Top Bar**: Character tabs, language selection, character action buttons.
 
+### Right Panel Structure
+
+The right panel contains the following sections from top to bottom:
+
+| Section | Content |
+|---|---|
+| **Load From Body Slider Pro** | Load Character Pack, Export Character & Outfits Pack. |
+| **Original Body** | Original body path, Browse button, Show Original Body checkbox. |
+| **Parameters** | Fit Threshold, Push Offset, Algorithm selection, Process for Active Item button. |
+| **Penetration Fix** | Penetration Fix parameters and action buttons (collapsed by default). |
+| **Actions** | Parallel Threads, Start Batch button, Auto-skip completed, Export button, Status bar. |
+
 ### Main Button Descriptions
 
 | Button | Description |
@@ -60,7 +72,11 @@ When you open Body Slider Outfitter, you will see four column panels:
 | **Browse** (Original Body) | Select the original body model file (usually set automatically by loading a character pack). |
 | **Start Batch for Checked Items** | Execute batch deformation processing on selected outfit files. |
 | **Process for Active Item** | Process only the currently active (clicked/selected) single outfit file. |
+| **Add Penetration Fix for Active Item** | Add Penetration Fix processing for the currently active outfit file. |
+| **Delete Penetration Fix [PF] for Checked Items** | Delete Penetration Fix results for checked outfit files. |
 | **Revert to Origin** | Delete selected processed outfit files and restore them to unprocessed state. |
+| **Show Penetration Fix Outfit** | Display the Penetration Fix processed outfit in the 3D preview. |
+| **Show Original Body / Hide Target Body** | Toggle 3D preview to show original body or target body. |
 | **Reset Camera** | Reset the 3D preview view to default. |
 | **Wireframe** | Toggle model wireframe display. |
 | **Select All / Deselect All** | Check or uncheck all files in the outfit queue. |
@@ -253,17 +269,31 @@ Workspace cannot be deleted.
 | **Rigid MLS (Hard Surface)** | Better preservation of hard surface rigidity and shape like armor and necklaces. (Default) |
 | **BSW (High Fidelity)** | Preserves model thickness and details, suitable for high-precision needs, larger computational load. |
 
-### SDF Mode (Experimental)
+### Penetration Fix
 
-> **Note**: The SDF mode panel is collapsed by default. Click the panel title to expand/collapse. This algorithm is usually not needed.
+Penetration Fix is used to solve the problem where the original outfit cannot fully wrap the original body (e.g., outfit is too small for the body). It uses a **displacement field propagation algorithm** to push penetrated vertices outside the body while preserving the relative geometry of the clothing mesh.
 
-SDF (Signed Distance Field) mode is used for tight armor, underwear, and other large-deformation scenarios, providing stronger anti-penetration capabilities.
+**Key Features:**
+- Does not depend on target body; processes original outfits directly
+- Creates a custom slider that can be combined with other sliders in Body Slider Pro
+- Supports unified processing of multi-part outfits
 
 | Parameter | Description |
 |---|---|
-| **Enable SDF** | Enable the SDF collision solver. |
-| **SDF Capture Radius** | Maximum penetration distance for collision detection. Range 0.001 ~ 1.0, default 0.001. |
-| **SDF Iterations** | Number of collision solver iterations. More = stronger anti-penetration, but slower. Default 3. |
+| **Enable Penetration Fix** | Enable Penetration Fix for batch processing. |
+| **Fix Safety Gap** | Safety distance (m) between clothing and body after fix. Default 0.001 (~1mm). |
+| **Fix Max Iterations** | Maximum iterations for penetration fix. Use 10-15 for very large breasts. Default 8. |
+| **Fix Smooth Iterations** | Offset smoothing iterations. 0=none, too high causes offset decay. Default 2. |
+
+#### How to Use
+
+1. Locate the **Penetration Fix** section in the right panel
+2. Adjust parameters (optional)
+3. Click **Add Penetration Fix for Active Item** to process a single outfit, or check **Enable Penetration Fix for Batch** and run batch processing
+4. Results are output to `exported_outfit/{char_id}/custom/penetration_fix/` directory
+5. In the outfit queue, files with PF completed are marked with **[PF]**
+6. Check **Show Penetration Fix Outfit** to preview PF results in the 3D viewer
+7. PF results are automatically included when exporting the character pack
 
 ### Parallel Threads
 
@@ -278,7 +308,8 @@ SDF (Signed Distance Field) mode is used for tight armor, underwear, and other l
 The 3D preview window helps you visually check the processing results:
 
 - **White model** = Target body
-- **Orange model** = Outfit
+- **Orange model** = Outfit (normal deformation)
+- **Green model** = [PF] Outfit (Penetration Fix processed)
 
 ### Preview Controls
 
@@ -294,6 +325,10 @@ The 3D preview window helps you visually check the processing results:
 
 When **Show Original Body / Hide Target Body** is checked, the 3D preview will display the original body instead of the target body, making it easy to compare differences before and after deformation.
 
+### Show Penetration Fix Outfit
+
+When **Show Penetration Fix Outfit** is checked, the 3D preview will display the Penetration Fix processed outfit model, allowing you to inspect the fix results.
+
 ---
 
 ## Batch Processing Details
@@ -302,7 +337,7 @@ When **Show Original Body / Hide Target Body** is checked, the 3D preview will d
 
 The game has a shrink mechanism: when a character wears an outfit, the game automatically hides the body parts covered by the outfit. Due to this mechanism, many outfit models are originally smaller than the body model. In this case, after processing with this tool, the output outfit model will still be smaller than the target body model — in the 3D preview, you will see the white body model "protruding" from the orange outfit model. This is normal and requires no action.
 
-The situation that truly needs attention is: **the original outfit model can fully wrap the body model, but the deformed outfit model cannot wrap the target body model**. Manual intervention is needed in this case.
+The situation that truly needs attention is: **the original outfit model can fully wrap the body model, but the deformed outfit model cannot wrap the target body model**. In this case, you can use the Penetration Fix feature to resolve the issue.
 
 #### How to compare the original body with the original outfit fit?
 1. Check **Show Original Body / Hide Target Body** in the right panel; check the file in the **Outfit Queue**, then click the **Revert to Origin** button.
@@ -315,6 +350,7 @@ Files in the outfit queue have the following statuses:
 | Marker | Meaning |
 |---|---|
 | **✅** | Processing completed for the currently active target body |
+| **[PF]** | Penetration Fix processing completed |
 | **No marker** | Not yet processed or target body has changed and needs reprocessing |
 
 ### Auto-Skip Already Processed Files
@@ -353,6 +389,7 @@ The export function packages all data of the current character into a `.zip` fil
 - Target body models
 - Original outfit files
 - Processed outfit files (converted to `.pac` format)
+- Penetration Fix results (if available)
 
 ### Export Requirements
 
@@ -403,6 +440,7 @@ If you don't want to import a Body Slider Pro character pack, you can also opera
 - **Multiple target bodies**: If the character pack has multiple target bodies (corresponding to different slider configurations), remember to process for each target body.
 - **Parallel threads**: Keeping "Auto" mode usually provides the best performance.
 - **Backup original files**: It is recommended to backup the original outfit files in `original_outfit/` before processing.
+- **Penetration Fix**: For outfits that still clip after deformation, use the Penetration Fix feature for further repairs.
 
 ---
 
