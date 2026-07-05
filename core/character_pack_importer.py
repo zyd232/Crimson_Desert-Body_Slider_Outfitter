@@ -409,6 +409,19 @@ def _find_original_pac_for_obj(
     target_body_dir: Optional[str] = None,
     debug: bool = False,
 ) -> Optional[str]:
+    """
+    Find the original .pac file that corresponds to an exported .obj file.
+
+    Algorithm:
+    1. Parse the exported path: {char_id}/{slider_path}/{mod_path}/{file}.obj
+    2. Use target_body directory structure to determine where slider_path ends
+       and mod_path begins.
+    3. Build candidate: original_outfit/{char_id}/{mod_path}/{file}.pac
+    4. Fallback: If target_body matching fails (e.g., Penetration Fix has no
+       target_body, or custom sliders have non-standard paths), try all
+       possible split points between slider_path and mod_path until a valid
+       .pac file is found.
+    """
     try:
         rel = os.path.relpath(obj_path, exported_outfit_dir).replace("\\", "/")
         parts = rel.split("/")
@@ -420,6 +433,26 @@ def _find_original_pac_for_obj(
 
         char_id = parts[0]
 
+        # Helper: build candidate PAC path for a given rest_start
+        def _build_candidate(rest_start: int):
+            if rest_start >= len(parts):
+                return None
+            mod_path_and_file = "/".join(parts[rest_start:])
+            last_segment = mod_path_and_file.rsplit("/", 1)[-1]
+            file_name_no_ext, _ = os.path.splitext(last_segment)
+            segments = mod_path_and_file.split("/")
+            mod_path = "/".join(segments[:-1]) if len(segments) > 1 else ""
+
+            if mod_path:
+                return os.path.join(
+                    original_outfit_dir, char_id, mod_path, file_name_no_ext + ".pac"
+                )
+            else:
+                return os.path.join(
+                    original_outfit_dir, char_id, file_name_no_ext + ".pac"
+                )
+
+        # Phase 1: Try target_body-based matching (original logic)
         slider_path_parts = []
         candidate_base = target_body_dir and os.path.join(target_body_dir, char_id)
 
@@ -453,39 +486,33 @@ def _find_original_pac_for_obj(
         else:
             rest_start = 2
 
-        if rest_start >= len(parts):
-            if debug:
-                return {
-                    "reason": "rest_start_out_of_range",
-                    "rel": rel,
-                    "slider_path": slider_path,
-                    "rest_start": rest_start,
-                }
-            return None
-
-        mod_path_and_file = "/".join(parts[rest_start:])
-
-        last_segment = mod_path_and_file.rsplit("/", 1)[-1]
-        file_name_no_ext, _ = os.path.splitext(last_segment)
-
-        segments = mod_path_and_file.split("/")
-        mod_path = "/".join(segments[:-1]) if len(segments) > 1 else ""
-
-        if mod_path:
-            candidate = os.path.join(original_outfit_dir, char_id, mod_path, file_name_no_ext + ".pac")
-        else:
-            candidate = os.path.join(original_outfit_dir, char_id, file_name_no_ext + ".pac")
-
-        if os.path.isfile(candidate):
+        candidate = _build_candidate(rest_start)
+        if candidate and os.path.isfile(candidate):
             return candidate
+
+        # Phase 2: Fallback — try all possible split points
+        # This handles cases where target_body matching fails, such as:
+        # - Penetration Fix: exported path has "custom/penetration_fix" but no target_body
+        # - Custom sliders: target_body structure doesn't match exported path
+        for fallback_rest_start in range(2, len(parts)):
+            fb_candidate = _build_candidate(fallback_rest_start)
+            if fb_candidate and os.path.isfile(fb_candidate):
+                if debug:
+                    return {
+                        "reason": "fallback_match",
+                        "rel": rel,
+                        "slider_path": slider_path,
+                        "rest_start": fallback_rest_start,
+                        "candidate": fb_candidate,
+                    }
+                return fb_candidate
 
         if debug:
             return {
                 "reason": "candidate_not_found",
                 "rel": rel,
                 "slider_path": slider_path,
-                "mod_path": mod_path,
-                "file_name": file_name_no_ext,
+                "rest_start": rest_start,
                 "candidate": candidate,
             }
     except Exception as e:
