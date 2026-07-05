@@ -1,5 +1,6 @@
 __pycache__/
 /.backup/
+.github/
 .vscode/
 /build/
 /char_config/
@@ -10,7 +11,7 @@ graphify-out/
 /original_outfit/
 /outfit_config/
 /plans/
-/run_graphify.bat
+run_graphify.bat
 /target_body/
 /test/
 /tests/
