@@ -117,6 +117,7 @@ from .file_tree import FileTree, NoElideItemDelegate
 class SmoothHoverButton(QPushButton):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self._effect = QGraphicsOpacityEffect(self)
         self._effect.setOpacity(1.0)
