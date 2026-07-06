@@ -837,15 +837,12 @@ def export_character_and_outfits_pack(
             add_staging(char_outfit_config_file, f"outfit_config/{character_id}.json")
 
     # 4) original_outfit - only completed outfit files for the activated character
-    #    Read outfit_index.json's "outfits" values (exported_outfit paths) and derive
-    #    the corresponding original_outfit paths by reversing the path structure.
-    #
-    #    exported_outfit path format:
-    #      "exported_outfit/{char_id}/{target_body_path}/{mod_path}.{ext}"
-    #
-    #    Corresponding original_outfit path:
-    #      "original_outfit/{char_id}/{mod_path}.{ext}"
+    #    Use the "outfits" dict keys from outfit_index.json directly, since the key
+    #    is the original_outfit relative path (e.g. "character/model/.../file.pac").
+    #    This avoids reverse-engineering from exported paths, which can have arbitrary
+    #    target_body subdirectory depths (e.g. "custom/thicc" vs "breast_size_type_01").
     outfit_index_path = os.path.join(exported_outfit_dir, character_id, "outfit_index.json")
+
     if os.path.isfile(outfit_index_path):
         try:
             with open(outfit_index_path, "r", encoding="utf-8-sig") as f:
@@ -854,47 +851,21 @@ def export_character_and_outfits_pack(
             if isinstance(outfits_map, dict):
                 char_outfit_dir = os.path.join(original_outfit_dir, character_id)
                 added_outfit_arcnames: set = set()
-                
-                # Iterate through values (exported_outfit file paths) to derive original_outfit paths
-                for mod_path_key, exported_paths in outfits_map.items():
-                    if not isinstance(exported_paths, list):
+
+                # outfits_map key is the original_outfit relative path
+                for mod_path_key in outfits_map:
+                    original_rel = mod_path_key.replace("\\", "/")
+                    if not original_rel:
                         continue
-                    
-                    for exported_path in exported_paths:
-                        normalized_path = exported_path.replace("\\", "/")
-                        prefix = f"exported_outfit/{character_id}/"
-                        if not normalized_path.startswith(prefix):
-                            continue
-                        
-                        remainder = normalized_path[len(prefix):]
-                        first_slash = remainder.find("/")
-                        if first_slash < 0:
-                            continue
-                        
-                        mod_path_with_ext = remainder[first_slash + 1:]
-                        path_without_ext, exported_ext = os.path.splitext(mod_path_with_ext)
-                        
-                        # Try to find the file in original_outfit/{char_id}/
-                        src_full = None
-                        actual_rel_path = None
-                        for try_ext in [exported_ext, ".pac", ".obj"]:
-                            if not try_ext:
-                                continue
-                            candidate_rel = path_without_ext + try_ext
-                            candidate_full = os.path.join(char_outfit_dir, candidate_rel)
-                            if os.path.isfile(candidate_full):
-                                src_full = candidate_full
-                                actual_rel_path = candidate_rel
-                                break
-                        
-                        if src_full is None or actual_rel_path is None:
-                            continue
-                        
-                        arcname = f"original_outfit/{character_id}/{actual_rel_path}"
-                        if arcname in added_outfit_arcnames:
-                            continue
+
+                    arcname = f"original_outfit/{character_id}/{original_rel}"
+                    if arcname in added_outfit_arcnames:
+                        continue
+
+                    candidate_full = os.path.join(char_outfit_dir, original_rel)
+                    if os.path.isfile(candidate_full):
                         added_outfit_arcnames.add(arcname)
-                        add_staging(src_full, arcname)
+                        add_staging(candidate_full, arcname)
         except Exception:
             pass
 
