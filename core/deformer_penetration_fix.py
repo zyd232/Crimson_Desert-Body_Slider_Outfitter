@@ -34,33 +34,6 @@ from scipy.spatial import cKDTree
 logger = logging.getLogger(__name__)
 
 # ============================================================
-# 性能调试日志 - 写入文件（子进程 stdout 被隔离）
-# ============================================================
-_PERF_LOG_PATH = None
-
-def _get_perf_log_path():
-    """获取性能日志路径（在 error_report 目录下）"""
-    global _PERF_LOG_PATH
-    if _PERF_LOG_PATH is None:
-        try:
-            base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-            report_dir = os.path.join(base_dir, "error_report")
-            os.makedirs(report_dir, exist_ok=True)
-            _PERF_LOG_PATH = os.path.join(report_dir, "perf_debug.log")
-        except Exception:
-            _PERF_LOG_PATH = "perf_debug.log"
-    return _PERF_LOG_PATH
-
-def _perf_log(msg):
-    """写入性能日志文件"""
-    try:
-        ts = time.strftime("%H:%M:%S")
-        with open(_get_perf_log_path(), "a", encoding="utf-8") as f:
-            f.write(f"[{ts}] {msg}\n")
-    except Exception:
-        pass
-
-# ============================================================
 # 多线程配置
 # ============================================================
 import os
@@ -389,12 +362,6 @@ def _propagate_displacement_spatial(
         csr_indptr = csr.indptr
         t_csr = time.perf_counter() - t_csr
 
-        avg_neighbors = len(rows) / num_verts if num_verts else 0
-        _perf_log(
-            f"  [SPATIAL] kNN_query={t_kd:.3f}s, csr_build={t_csr:.3f}s, "
-            f"edges={len(rows)}, avg_neighbors={avg_neighbors:.1f}, k={k_nn}"
-        )
-
         t_numba = time.perf_counter()
         result = displacement.copy().astype(np.float32)
         verts_f64 = verts.astype(np.float64)
@@ -404,10 +371,6 @@ def _propagate_displacement_spatial(
             )
         t_numba = time.perf_counter() - t_numba
 
-        t_total = time.perf_counter() - t_spatial_start
-        _perf_log(
-            f"  [SPATIAL] numba_prop={t_numba:.3f}s, total={t_total:.3f}s"
-        )
         return result
     else:
         # 多线程 Python 实现（降级路径）- 也使用 k-NN
@@ -481,20 +444,9 @@ def resolve_penetration_octree(
     Returns:
         Modified clothing vertices with penetration resolved.
     """
-    t_total_start = time.perf_counter()
-    
     if body_verts.shape[0] == 0 or cloth_verts.shape[0] == 0:
         logger.warning("Empty input meshes, skipping penetration fix")
         return cloth_verts
-
-    # ---- 性能调试：初始化信息 ----
-    _numba_status = "JIT" if _numba_available else "NumPy/Python"
-    _thread_count = _get_thread_count()
-    _perf_log(
-        f"[PERF] Penetration Fix: body_verts={body_verts.shape[0]}, "
-        f"cloth_verts={cloth_verts.shape[0]}, "
-        f"acceleration={_numba_status}, threads={_thread_count}"
-    )
 
     body_tree = cKDTree(body_verts)
     deformed = cloth_verts.copy()
@@ -504,16 +456,8 @@ def resolve_penetration_octree(
     body_diag = np.linalg.norm(body_verts.max(axis=0) - body_verts.min(axis=0))
     max_offset = body_diag * 0.05  # Max 5% of body diagonal
 
-    # ---- 性能计时：每阶段累加 ----
-    t_phase1_total = 0.0   # KDTree 查询
-    t_phase2_total = 0.0   # 位移场计算
-    t_phase3a_total = 0.0  # 网格拓扑传播
-    t_phase3b_total = 0.0  # 空间传播
-    t_phase4_total = 0.0   # 应用位移
-
     for iteration in range(max_iterations):
         # ---- Phase 1: Query K nearest neighbors for robust normal estimation ----
-        t_phase1 = time.perf_counter()
         k_neighbors = 5
         dists_k, indices_k = body_tree.query(deformed, k=k_neighbors, workers=-1)
         
@@ -535,7 +479,6 @@ def resolve_penetration_octree(
         detection_threshold = max(push_offset * 10, 0.05)
         is_penetrated = (dists < detection_threshold) & (sdf < push_offset * 10)
         current_penetrated_count = int(is_penetrated.sum())
-        t_phase1_total += time.perf_counter() - t_phase1
         
         if current_penetrated_count == 0:
             logger.info(
@@ -568,20 +511,16 @@ def resolve_penetration_octree(
             push_offset,
             max_offset
         )
-        t_phase2_total += time.perf_counter() - t_phase2
 
         # ---- Phase 3a: Propagate via mesh topology (within each part) ----
-        t_phase3a = time.perf_counter()
         if cloth_faces is not None and len(cloth_faces) > 0:
             displacement = _propagate_displacement_on_mesh(
                 displacement, cloth_faces,
                 num_iterations=smooth_iterations + 1,
                 blend_factor=0.5,
             )
-        t_phase3a_total += time.perf_counter() - t_phase3a
 
         # ---- Phase 3b: Propagate via spatial proximity (across parts) ----
-        t_phase3b = time.perf_counter()
         search_radius = max_offset * 2.0
         displacement = _propagate_displacement_spatial(
             displacement, deformed,
@@ -589,9 +528,8 @@ def resolve_penetration_octree(
             num_iterations=smooth_iterations,
             blend_factor=0.4,
         )
-        t_phase3b_total += time.perf_counter() - t_phase3b
 
-        # ---- Phase 3c: Safety floor for penetrated vertices ----
+    # ---- Phase 3c: Safety floor for penetrated vertices ----
         original_push = np.clip(
             penetration_depth + push_offset,
             push_offset,
@@ -600,10 +538,8 @@ def resolve_penetration_octree(
         displacement = np.maximum(displacement, original_push * is_penetrated.astype(np.float32))
 
         # ---- Phase 4: Apply displacement along push directions ----
-        t_phase4 = time.perf_counter()
         deformed += push_directions * displacement[:, np.newaxis]
         moved_count = int((displacement > 0).sum())
-        t_phase4_total += time.perf_counter() - t_phase4
 
         logger.info(
             f"Penetration fix iteration {iteration + 1}: "
@@ -616,18 +552,6 @@ def resolve_penetration_octree(
                 f"Penetration fix reached max iterations ({max_iterations}): "
                 f"{current_penetrated_count} vertices still penetrated"
             )
-
-    # ---- 性能调试：输出耗时汇总 ----
-    t_total_end = time.perf_counter()
-    t_total = t_total_end - t_total_start
-    _perf_log(
-        f"[PERF] Penetration Fix Timing (total={t_total:.3f}s): "
-        f"Phase1_KDTree={t_phase1_total:.3f}s, "
-        f"Phase2_Displacement={t_phase2_total:.3f}s, "
-        f"Phase3a_MeshProp={t_phase3a_total:.3f}s, "
-        f"Phase3b_SpatialProp={t_phase3b_total:.3f}s, "
-        f"Phase4_Apply={t_phase4_total:.3f}s"
-    )
 
     return deformed
 
