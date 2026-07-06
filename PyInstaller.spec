@@ -18,6 +18,7 @@ exclude_root_dirs = [
     "language",
     "original_body",
     "original_outfit",
+    "outfit_config",
     "plans",
     "README",
     "target_body",
