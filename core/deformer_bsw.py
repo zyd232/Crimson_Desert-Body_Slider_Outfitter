@@ -34,7 +34,18 @@ def batch_fit_multi_part_clothing(
     for part in parts_list:
         cloth_verts = part["verts"]
         cloth_normals = part.get("normals", None)
-        
+
+        # Degenerate submesh (declared vertices but no triangles, e.g. a
+        # "noshadow" placeholder in some third-party PAC files): nothing to
+        # deform, but still emit one result per part so that the caller's
+        # index-based write-back stays aligned.
+        if cloth_verts is None or len(cloth_verts) == 0:
+            results.append({
+                "deformed_verts": np.zeros((0, 3), dtype=np.float32),
+                "deformed_normals": None,
+            })
+            continue
+
         # ==========================================
         # 阶段 1：绑定 (Bind) - 获取重心坐标与绝对高度
         # ==========================================

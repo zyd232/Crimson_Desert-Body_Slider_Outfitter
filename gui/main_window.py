@@ -2789,7 +2789,7 @@ class OutfitterMainWindow(QMainWindow, FramelessWindowMixin):
 
         class SingleWorker(QObject):
             progress = pyqtSignal(int, int, str)
-            finished_ok = pyqtSignal(bool)
+            finished_ok = pyqtSignal(bool, list)  # ok, skipped-outfit failures
 
             def __init__(self, mw, outfit, target, ft, po):
                 super().__init__()
@@ -2803,6 +2803,7 @@ class OutfitterMainWindow(QMainWindow, FramelessWindowMixin):
                 def progress(current: int, total: int, name: str):
                     self.progress.emit(current, total, name)
 
+                failures = []
                 ok = self.mw.orchestrator.start_batch_process_for_target(
                     original_body_path=self.mw.original_body_path,
                     target_body_path=self.target_body_path,
@@ -2815,8 +2816,9 @@ class OutfitterMainWindow(QMainWindow, FramelessWindowMixin):
                     deform_algo=deform_algo,
                     progress_callback=progress,
                     root_dir=self.mw.resource_dir,
+                    failures=failures,
                 )
-                self.finished_ok.emit(ok)
+                self.finished_ok.emit(ok, failures)
 
         thread = QThread()
         worker = SingleWorker(self, outfit_path, target_body_path, fit_threshold, push_offset)
@@ -2835,16 +2837,20 @@ class OutfitterMainWindow(QMainWindow, FramelessWindowMixin):
 
         worker.progress.connect(on_prog)
 
-        def on_finished(ok: bool):
+        def on_finished(ok: bool, failures: list = None):
+            failures = failures or []
             self._hide_loading()
             self.btn_process_single.setEnabled(True)
-            if ok:
+            if ok and not failures:
                 self.lbl_status.setText(self.T["status_ready"])
                 # 统一使用异步刷新（遮罩 + 后台进程）
                 self.queue.start_async_refresh_for_target_change()
                 self._maybe_refresh_active_outfit_preview()
             else:
                 self.lbl_status.setText(self.T["status_failed"])
+                if failures:
+                    # 单个文件处理失败：把原因直接告诉用户（详情见 error_report）
+                    self._report_outfit_failures(failures)
 
             def cleanup():
                 try:
@@ -2867,6 +2873,56 @@ class OutfitterMainWindow(QMainWindow, FramelessWindowMixin):
 
         worker.finished_ok.connect(on_finished)
         thread.start()
+
+    # ------------ failure reporting ------------
+
+    def _report_outfit_failures(self, failures: list):
+        """
+        把批处理中被跳过的 outfit 汇总成一份报告并告知用户。
+
+        单个 outfit 处理失败不再中断整批，因此最后需要明确汇报"哪些文件被跳过"。
+        完整原因（含 traceback）写入 error_report/，弹窗里只列前若干条。
+        """
+        if not failures:
+            return
+
+        from .dialogs import show_warning
+        from core.error_handler import write_outfit_failure_report
+
+        log_path = ""
+        try:
+            log_path = write_outfit_failure_report(self.resource_dir, failures)
+        except Exception:
+            log_path = ""
+
+        max_lines = 15
+        lines = [
+            "• {outfit} — {error}".format(
+                outfit=item.get("outfit", "?"),
+                error=item.get("error", ""),
+            )
+            for item in failures[:max_lines]
+        ]
+        if len(failures) > max_lines:
+            lines.append("... (+{0})".format(len(failures) - max_lines))
+
+        message = self.T.get(
+            "batch_failures_message",
+            "{count} outfit(s) could not be processed and were skipped:\n{list}",
+        ).format(count=len(failures), list="\n".join(lines))
+
+        if log_path:
+            message += "\n\n" + self.T.get("error.log_path", "Log file:") + "\n" + log_path
+
+        try:
+            show_warning(
+                self,
+                message,
+                self.T.get("batch_failures_title", "Skipped outfits"),
+                T=self.T,
+            )
+        except Exception:
+            pass
 
     # ------------ post-process refresh ------------
 
@@ -3203,7 +3259,7 @@ class OutfitterMainWindow(QMainWindow, FramelessWindowMixin):
         # Worker runs in a separate QThread
         class BatchWorker(QObject):
             progress = pyqtSignal(int, int, str)  # current, total, name
-            finished = pyqtSignal(bool)            # ok
+            finished = pyqtSignal(bool, list)     # ok, skipped-outfit failures
 
             def __init__(self, mw, eff, targets, ft, po, tw, total_deformation_tasks,
                          pf_outfit_paths, apply_pf, pf_push_offset, pf_max_iterations,
@@ -3227,6 +3283,8 @@ class OutfitterMainWindow(QMainWindow, FramelessWindowMixin):
                     nonlocal cancel_flag
                     completed = 0
                     ok = True
+                    # 单个 outfit 失败不中断整批，最后统一汇报
+                    failures = []
 
                     def cancel_callback():
                         return cancel_flag["cancelled"]
@@ -3289,6 +3347,7 @@ class OutfitterMainWindow(QMainWindow, FramelessWindowMixin):
                                 max_workers=max_workers,
                                 index=shared_index,
                                 save_index=False,
+                                failures=failures,
                             )
                             if target_ok:
                                 any_processed = True
@@ -3339,6 +3398,7 @@ class OutfitterMainWindow(QMainWindow, FramelessWindowMixin):
                                 max_workers=max_workers,
                                 progress_callback=pf_progress_callback,
                                 cancel_callback=cancel_callback,
+                                failures=failures,
                             )
                             if not pf_ok:
                                 ok = False
@@ -3348,7 +3408,8 @@ class OutfitterMainWindow(QMainWindow, FramelessWindowMixin):
                             )
                             ok = False
 
-                    self.finished.emit(ok and not cancel_flag["cancelled"])
+                    ok = ok and not cancel_flag["cancelled"]
+                    self.finished.emit(ok, failures)
                 except Exception as e:
                     import traceback as _tb
                     import sys as _sys
@@ -3364,7 +3425,7 @@ class OutfitterMainWindow(QMainWindow, FramelessWindowMixin):
                         )
                     except Exception:
                         pass
-                    self.finished.emit(False)
+                    self.finished.emit(False, failures)
 
         thread = QThread()
         worker = BatchWorker(
@@ -3396,7 +3457,8 @@ class OutfitterMainWindow(QMainWindow, FramelessWindowMixin):
         worker.progress.connect(on_progress)
 
         # When batch work is finished
-        def on_finished(ok: bool):
+        def on_finished(ok: bool, failures: list = None):
+            failures = failures or []
             nonlocal cancel_flag
             try:
                 progress_dlg.set_busy(False)
@@ -3422,9 +3484,19 @@ class OutfitterMainWindow(QMainWindow, FramelessWindowMixin):
                     pass
                 # Now show dialog modally after work is done
                 progress_dlg.exec()
-                self.lbl_status.setText(
-                    self.T["status_done"].format(dir=self.output_dir)
-                )
+                if failures:
+                    # 有文件被跳过：汇报清单 + 日志路径，状态栏提示"部分完成"
+                    self._report_outfit_failures(failures)
+                    self.lbl_status.setText(
+                        self.T.get(
+                            "status_done_partial",
+                            "Done, but {count} outfit(s) were skipped. Output: {dir}",
+                        ).format(count=len(failures), dir=self.output_dir)
+                    )
+                else:
+                    self.lbl_status.setText(
+                        self.T["status_done"].format(dir=self.output_dir)
+                    )
                 # 统一使用异步刷新（遮罩 + 后台进程）
                 self.queue.start_async_refresh_for_target_change()
                 self._maybe_refresh_active_outfit_preview()
@@ -3437,6 +3509,8 @@ class OutfitterMainWindow(QMainWindow, FramelessWindowMixin):
                 except Exception:
                     pass
                 progress_dlg.exec()
+                if failures:
+                    self._report_outfit_failures(failures)
                 self.lbl_status.setText(self.T["status_failed"])
 
             self.btn_start.setEnabled(True)

@@ -121,7 +121,10 @@
   "status_no_clothes": "Error: No clothing files in queue.",
   "status_starting": "Starting batch process...",
   "status_done": "Done. Output directory: {dir}",
+  "status_done_partial": "Done, but {count} outfit(s) were skipped. Output directory: {dir}",
   "status_failed": "Process failed. Check logs for details.",
+  "batch_failures_title": "Some outfits were skipped",
+  "batch_failures_message": "{count} outfit(s) could not be processed and were skipped:\n{list}",
   "status_reset": "Reset. Ready.",
 
   "loading_startup_text": "Loading Body Slider Outfitter...",

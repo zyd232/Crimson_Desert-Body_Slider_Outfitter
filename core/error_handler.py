@@ -95,6 +95,66 @@ def write_error_report(
     return filepath
 
 
+def write_outfit_failure_report(
+    root_dir: str,
+    failures,
+    prefix: str = "batch_failures",
+) -> str:
+    """
+    Write a single report file listing every outfit skipped in a batch.
+
+    `failures` is a list of dicts with keys "outfit", "error" and optionally
+    "path" / "traceback" (see core.orchestrator._format_outfit_failure).
+
+    Returns the log file path, or "" when there is nothing to report / on
+    write failure.
+    """
+    if not failures:
+        return ""
+
+    error_dir = get_error_report_dir(root_dir)
+    app_version = get_version()
+
+    log_lines = []
+    log_lines.append("=" * 60)
+    log_lines.append("OUTFIT FAILURE REPORT")
+    log_lines.append("=" * 60)
+    log_lines.append(f"Time: {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime())}")
+    log_lines.append(f"Failed outfits: {len(failures)}")
+    log_lines.append("")
+    log_lines.append("-" * 60)
+    log_lines.append("SUMMARY")
+    log_lines.append("-" * 60)
+    for i, item in enumerate(failures, 1):
+        log_lines.append(f"{i}. {item.get('outfit', '?')}")
+        log_lines.append(f"   {item.get('error', '')}")
+
+    for i, item in enumerate(failures, 1):
+        log_lines.append("")
+        log_lines.append("-" * 60)
+        log_lines.append(f"[{i}] {item.get('outfit', '?')}")
+        if item.get("path"):
+            log_lines.append(f"Path:  {item['path']}")
+        log_lines.append(f"Error: {item.get('error', '')}")
+        log_lines.append("")
+        log_lines.append(item.get("traceback") or "(traceback unavailable)")
+
+    log_lines.append("")
+    log_lines.append(_build_system_info(app_version))
+
+    full_log = "\n".join(log_lines)
+
+    ts = time.strftime("%Y%m%d_%H%M%S", time.localtime())
+    filepath = os.path.join(error_dir, f"{prefix}_{ts}.log")
+
+    try:
+        with open(filepath, "w", encoding="utf-8") as f:
+            f.write(full_log)
+        return filepath
+    except Exception:
+        return ""
+
+
 def show_error_dialog(
     parent,
     root_dir: str,

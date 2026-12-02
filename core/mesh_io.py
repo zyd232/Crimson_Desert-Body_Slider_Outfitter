@@ -6,6 +6,22 @@ from .pac_builder import parse_pac, build_pac, ParsedMesh
 from .obj_exporter import export_mesh_data_to_obj
 
 
+def _as_mesh_array(seq, width: int, dtype=np.float32):
+    """Convert a list of per-element tuples into a 2-D array of the given width.
+
+    Empty input yields a properly shaped (0, width) array instead of the 1-D
+    empty array numpy produces for an empty list. Some third-party PAC files
+    contain degenerate submeshes that declare vertices but zero triangles
+    (e.g. the "noshadow" placeholders left behind after a shadow mesh was
+    stripped), which results in an empty vertex list. A 1-D empty array makes
+    every downstream consumer (scipy cKDTree, trimesh, np.concatenate) raise,
+    so the shape is normalized here, once, at the container boundary.
+    """
+    if not seq:
+        return np.zeros((0, width), dtype=dtype)
+    return np.asarray(seq, dtype=dtype).reshape(-1, width)
+
+
 class UnifiedMeshIO:
 
     @staticmethod
@@ -46,10 +62,10 @@ class UnifiedMeshIO:
             for sm in parsed_pac.submeshes:
                 container["parts"].append({
                     "name": sm.name,
-                    "verts": np.array(sm.vertices, dtype=np.float32),
-                    "normals": np.array(sm.normals, dtype=np.float32) if sm.normals else None,
-                    "uvs": np.array(sm.uvs, dtype=np.float32) if sm.uvs else None,
-                    "faces": np.array(sm.faces, dtype=np.int32) if sm.faces else None,
+                    "verts": _as_mesh_array(sm.vertices, 3),
+                    "normals": _as_mesh_array(sm.normals, 3) if sm.normals else None,
+                    "uvs": _as_mesh_array(sm.uvs, 2) if sm.uvs else None,
+                    "faces": _as_mesh_array(sm.faces, 3, dtype=np.int32) if sm.faces else None,
                     "mat_name": sm.material
                 })
 

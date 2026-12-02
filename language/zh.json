@@ -121,7 +121,10 @@
   "status_no_clothes": "错误：队列中没有服装文件。",
   "status_starting": "正在开始批量处理...",
   "status_done": "完成。输出目录：{dir}",
+  "status_done_partial": "完成，但有 {count} 个服装被跳过。输出目录：{dir}",
   "status_failed": "处理失败。查看日志获取详情。",
+  "batch_failures_title": "有服装被跳过",
+  "batch_failures_message": "以下 {count} 个服装无法处理，已跳过：\n{list}",
   "status_reset": "已重置。就绪。",
 
   "loading_startup_text": "正在加载 Body Slider Outfitter...",

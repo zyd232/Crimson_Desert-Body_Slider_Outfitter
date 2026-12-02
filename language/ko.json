@@ -120,7 +120,10 @@
   "status_no_clothes": "오류: 큐에 의상 파일이 없습니다.",
   "status_starting": "일괄 처리 시작 중...",
   "status_done": "완료. 출력 디렉토리: {dir}",
+  "status_done_partial": "완료되었지만 {count}개의 의상이 건너뛰어졌습니다. 출력 디렉토리: {dir}",
   "status_failed": "처리 실패. 자세한 내용은 로그를 확인하세요.",
+  "batch_failures_title": "건너뛴 의상이 있습니다",
+  "batch_failures_message": "{count}개의 의상을 처리할 수 없어 건너뛰었습니다:\n{list}",
   "status_reset": "리셋. 준비 완료.",
 
   "loading_startup_text": "Body Slider Outfitter 로드 중...",
